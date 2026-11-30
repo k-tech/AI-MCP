@@ -41,6 +41,14 @@ test("overview sums and identifies missing days and campaign groups", async () =
   assert.equal(r.ok, true); assert.equal(d.total_net, 15.01); assert.equal(d.status, "gaps"); assert.deepEqual(d.missing_days, ["2026-11-02"]);
   assert.deepEqual(d.by_campaign.map((x: any) => x.campaign.samsung_content_id), ["A", "B", "unknown"]); assert.equal(d.unmapped_net, 3);
 });
+test("Remerge repeated campaign-day is summed once for totals and comparison", async () => {
+  const rows = [92.25, 92.09].map(partner_net_spend => ({ date: "2026-11-01", remerge_campaign_name: "A", partner_net_spend, click_url_id: 23972 }));
+  for (const tool of [getVendorReportOverview, compareVendorReport]) {
+    const w = setup(rows, [], "/ai/api/remerge_reports");
+    const r = await invokeTool(tool, { ...base, partner: "remerge", client_id: 189 }, w.ctx);
+    assert.equal(r.ok, true, r.summary); assert.equal((r.data as any).total_net, 184.34); assert.equal((r.data as any).rows.length ?? (r.data as any).rows, 1);
+  }
+});
 test("empty report and optional comparison scope do not query all direct spends", async () => {
   const w = setup([]); const r = await invokeTool(compareVendorReport, base, w.ctx); assert.equal(r.ok, true); assert.equal((r.data as any).status, "empty"); assert.equal((r.data as any).missing_days.length, 3); assert.equal(w.seen.length, 1);
 });

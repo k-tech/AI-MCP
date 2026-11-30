@@ -47,6 +47,28 @@ test("large results are truncated with a note", async () => {
   assert.match(r.summary, /450 行.*只返回前 300 行/); assert.equal((r.data as any).rows.length, 300);
 });
 
+test("Remerge rows sum by day and campaign, with country for geo", async () => {
+  const rows = [{ date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", partner_net_spend: 92.25 }, { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", partner_net_spend: 92.09 }, { date: "2026-11-26", remerge_campaign_name: "B", country_code: "PK", partner_net_spend: 0 }];
+  for (const [name, path] of [["get_remerge_reports", "/ai/api/remerge_reports"], ["get_remerge_reports_geo", "/ai/api/remerge_reports/geo"]]) {
+    const { r } = await call(name, { client_id: 189, start_date: "2026-11-26", end_date: "2026-11-26" }, { [`GET ${path}`]: () => [200, rows] });
+    assert.match(r.summary, /2 行.*汇总 3 条上游行/); assert.deepEqual((r.data as any[]).map(x => x.partner_net_spend), [184.34, 0]);
+  }
+});
+
+test("Remerge retains separate countries and rejects conflicting mappings and invalid amounts", async () => {
+  const base = { date: "2026-11-26", remerge_campaign_name: "A", country_code: "US", click_url_id: 1, partner_net_spend: 0.1 };
+  const args = { client_id: 189, start_date: "2026-11-26", end_date: "2026-11-26" };
+  const path = "GET /ai/api/remerge_reports/geo";
+  const a = await call("get_remerge_reports_geo", args, { [path]: () => [200, [base, { ...base, country_code: "CA", partner_net_spend: 0.2 }]] });
+  assert.equal((a.r.data as any[]).length, 2);
+  for (const other of [{ ...base, click_url_id: 2 }, { ...base, partner_net_spend: "invalid" }, { ...base, country_code: null }]) {
+    const { r } = await call("get_remerge_reports_geo", args, { [path]: () => [200, [base, other]] });
+    assert.equal(r.ok, false);
+  }
+  const partial = await call("get_remerge_reports_geo", args, { [path]: () => [200, { data: [base], truncated: true }] });
+  assert.equal(partial.r.ok, false);
+});
+
 test("MCP clients receive the spend-finding instructions at connect time", async () => {
   const server = createServer(cfg);
   const client = new Client({ name: "agent", version: "1" });

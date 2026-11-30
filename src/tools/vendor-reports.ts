@@ -1,6 +1,7 @@
 // Partner report schemas follow the feedmob_admin a07e89f source review.
 import { z } from "zod";
 import { completeRows, validateRows, currencyInfo, completenessWarning } from "./report-safety.js";
+import { aggregateRemerge } from "./remerge-safety.js";
 import { defineTool, type ToolContext } from "./registry.js";
 import { date, assertRange, round2 } from "./schemas.js";
 import { daysBetween } from "./report-overview.js";
@@ -64,7 +65,8 @@ async function fetchReport(a: Args, ctx: ToolContext): Promise<VendorRow[]> {
   const result: unknown = await ctx.api.get(paths[a.partner], q);
   const obj = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : null;
   if (obj?.error) throw new Error(`报表返回错误：${String(obj.error)}`);
-  const rows = completeRows<any>(result, "vendor report");
+  const sourceRows = completeRows<any>(result, "vendor report");
+  const rows = a.partner === "remerge" ? aggregateRemerge(sourceRows) : sourceRows;
   currencyInfo(rows);
   const invalid = { invalid_date: 0, invalid_id: 0, invalid_amount: 0 };
   for (const row of rows) {

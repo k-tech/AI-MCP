@@ -4,6 +4,8 @@ import { z, type ZodRawShape } from "zod";
 import { defineTool, type ToolDef } from "./registry.js";
 import type { QueryValue } from "../http.js";
 import { date } from "./schemas.js";
+import { aggregateRemerge } from "./remerge-safety.js";
+import { completeRows } from "./report-safety.js";
 
 const MAX_ROWS = 300;
 const SPEND_HINT = " Combine with get_click_url_histories (CPI, margin, paid action) to work out a click URL's spend for one day.";
@@ -101,11 +103,15 @@ export const RAW_REPORT_TOOLS: ToolDef[] = SPECS.map((s) => defineTool({
     const a = args as Record<string, unknown>;
     if (s.atLeastOne && !s.atLeastOne.some((k) => a[k] !== undefined)) throw new Error(`请至少提供其中一个参数：${s.atLeastOne.join("、")}`);
     const data = await api.get(s.path, (s.query ?? defaultQuery)(a));
-    const rows = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
+    let rows = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
     if (!rows) return { summary: `${s.title}：已返回`, data };
+    const isRemerge = s.name === "get_remerge_reports" || s.name === "get_remerge_reports_geo";
+    const sourceCount = rows.length;
+    if (isRemerge) rows = aggregateRemerge(completeRows(data, "Remerge report"), s.name.endsWith("_geo"));
+    const warning = isRemerge ? `；按日期和 Remerge campaign${s.name.endsWith("_geo") ? "/国家" : ""}汇总 ${sourceCount} 条上游行；金额以 Admin 返回的逐行数值为准，需与渠道报表核对` : "";
     const truncated = rows.length > MAX_ROWS;
     return {
-      summary: `${s.title}：${rows.length} 行${truncated ? `（只返回前 ${MAX_ROWS} 行，请缩小日期或加筛选）` : ""}`,
+      summary: `${s.title}：${rows.length} 行${truncated ? `（只返回前 ${MAX_ROWS} 行，请缩小日期或加筛选）` : ""}${warning}`,
       data: truncated ? { total_rows: rows.length, rows: rows.slice(0, MAX_ROWS), truncated: true } : rows,
     };
   },
