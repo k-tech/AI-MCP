@@ -101,3 +101,15 @@ test("Google identity tolerates small clock skew on iat but not a far-future tok
   idToken = jwt(claims(now + 3000));
   await assert.rejects(login.finish("code", tx));
 });
+
+test("console API answers 405 for a known path with the wrong method and 404 for unknown paths", async () => {
+  const { server, base } = await serve();
+  try {
+    const login = await fetch(base + "/api/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "leo@feedmob.com", token: TOKEN }) });
+    const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0];
+    assert.equal((await fetch(base + "/api/tools/call", { headers: { cookie } })).status, 405);
+    assert.equal((await fetch(base + "/api/nope", { headers: { cookie } })).status, 404);
+    assert.equal((await fetch(base + "/api/me", { headers: { cookie } })).status, 200);
+    assert.equal((await fetch(base + "/api/me")).status, 401);
+  } finally { server.close(); }
+});

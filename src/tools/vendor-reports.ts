@@ -61,11 +61,12 @@ async function fetchReport(a: Args, ctx: ToolContext): Promise<VendorRow[]> {
   const result: unknown = await ctx.api.get(paths[a.partner], q);
   const obj = result && typeof result === "object" && !Array.isArray(result) ? result as Record<string, unknown> : null;
   if (obj?.error) throw new Error(`报表返回错误：${String(obj.error)}`);
-  const sourceRows = completeRows<any>(result, "vendor report");
-  const rows = a.partner === "remerge" ? aggregateRemerge(sourceRows) : sourceRows;
+  const sourceRows = completeRows<unknown>(result, "vendor report");
+  const rows: readonly unknown[] = a.partner === "remerge" ? aggregateRemerge(sourceRows) : sourceRows;
   currencyInfo(rows);
   const invalid = { invalid_date: 0, invalid_id: 0, invalid_amount: 0 };
-  for (const row of rows) {
+  for (const item of rows) {
+    const row = item !== null && typeof item === "object" ? item as Record<string, unknown> : null;
     if (!row || !reportDate(row.date)) invalid.invalid_date++;
     const id = row?.click_url_id;
     if (id === undefined || (id !== null && !isClickUrlId(id))) invalid.invalid_id++;

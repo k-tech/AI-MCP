@@ -119,6 +119,80 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
   }, SWEEP_INTERVAL_MS);
   sweep.unref();
 
+  // ---- console JSON API: "METHOD /path" → handler; every route already has a logged-in session ----
+  interface ApiRequest { req: IncomingMessage; res: ServerResponse; url: URL; s: Session }
+  type ApiHandler = (r: ApiRequest) => Promise<void> | void;
+  const toolContext = (s: Session) => makeContext(cfg, { fetchImpl: opts.fetchImpl, caller: s.email, source: "dashboard", usage });
+  /** Usage and token routes need the usage store and, in team mode, a verified identity that owns the tokens. */
+  const withUsage = (h: (r: ApiRequest, store: UsageStore, owner: string | VerifiedTokenOwner) => Promise<void> | void): ApiHandler => (r) => {
+    if (!usage) return json(r.res, 503, { error: "使用记录未开启" });
+    if (google && !r.s.identity) return json(r.res, 403, { error: "需要已验证的身份" });
+    return h(r, usage, google ? r.s.identity! : r.s.email);
+  };
+  const usageSince = (url: URL) => {
+    const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 7, 1), 365);
+    return { days, since: new Date(now() - days * 86_400_000).toISOString() };
+  };
+  const apiRoutes: Record<string, ApiHandler> = {
+    "POST /api/chime/preflight": async ({ req, res }) => {
+      const body = await readJson(req, CHIME_JSON_LIMIT);
+      try { return json(res, 200, preflightChime(body)); } catch (e) { throw new HttpError(400, (e as Error).message); }
+    },
+    "POST /api/logout": ({ req, res }) => {
+      const sid = parseCookies(req.headers.cookie)[COOKIE];
+      if (sid) sessions.delete(sid);
+      res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${google ? "; Secure" : ""}`);
+      return json(res, 200, { ok: true });
+    },
+    "GET /api/me": ({ res, s }) => json(res, 200, { email: s.email, expiresAt: new Date(s.expires).toISOString() }),
+    "GET /api/status": ({ res }) => json(res, 200, {
+      version: VERSION, startedAt: new Date(startedAt).toISOString(), uptimeSec: Math.round((now() - startedAt) / 1000),
+      serverIdentity: cfg.userEmail, apiBase: cfg.readApiBase, readApiBase: cfg.readApiBase, writeApiBase: cfg.apiBase, apiKey: `${cfg.readKey.slice(0, 4)}***`,
+      mockApi: /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(cfg.readApiBase),
+      writeEnabled: cfg.enableWrite, usageEnabled: !!usage,
+      toolCount: available.length, hiddenWriteTools: ALL_TOOLS.length - available.length,
+      activeSessions: [...sessions.values()].filter((x) => x.expires > now()).length,
+    }),
+    "GET /api/upstream-check": async ({ res, s }) => {
+      const t0 = now();
+      const r = await invokeTool(available.find((t) => t.name === "get_clients")!, { client_name: "__health_check__" }, { ...toolContext(s), usage: undefined });
+      return json(res, 200, { ok: r.ok, ms: now() - t0, error: r.ok ? undefined : r.summary });
+    },
+    "GET /api/tools": async ({ res }) => {
+      const schemas = await schemasReady;
+      return json(res, 200, {
+        tools: ALL_TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, stage: t.stage, write: t.write,
+          enabled: available.includes(t), inputSchema: schemas.get(t.name) ?? null })),
+      });
+    },
+    "POST /api/tools/call": async ({ req, res, s }) => {
+      const { name, arguments: args = {} } = (await readJson(req)) as { name?: string; arguments?: Record<string, unknown> };
+      const def = available.find((t) => t.name === name);
+      if (!def) return json(res, 404, { error: ALL_TOOLS.some((t) => t.name === name) ? "写入工具未开启（需要 ENABLE_WRITE=true）" : `没有这个工具：${name}` });
+      return json(res, 200, await invokeTool(def, args, toolContext(s)));
+    },
+    // ---- usage (stage 4) ----
+    "GET /api/usage/summary": withUsage(({ res, url }, store) => {
+      const { days, since } = usageSince(url);
+      return json(res, 200, { days, ...store.summary(since) });
+    }),
+    "GET /api/usage/calls": withUsage(({ res, url }, store) => {
+      const q = url.searchParams;
+      return json(res, 200, { calls: store.calls({ since: usageSince(url).since, limit: Number(q.get("limit")) || 100, caller: q.get("caller") || undefined, tool: q.get("tool") || undefined }) });
+    }),
+    "GET /api/tokens": withUsage(({ res }, store, owner) => json(res, 200, { tokens: store.tokens(owner) })),
+    "POST /api/tokens": withUsage(async ({ req, res }, store, owner) => {
+      const { label = "" } = (await readJson(req)) as { label?: string };
+      const { token, row } = store.issueToken(owner, String(label).trim());
+      return json(res, 200, { token, row });
+    }),
+    "POST /api/tokens/revoke": withUsage(async ({ req, res }, store, owner) => {
+      const { id } = (await readJson(req)) as { id?: number };
+      return store.revokeToken(owner, Number(id)) ? json(res, 200, { ok: true }) : json(res, 404, { error: "令牌不存在或已吊销" });
+    }),
+  };
+  const knownApiPaths = new Set(Object.keys(apiRoutes).map((k) => k.slice(k.indexOf(" ") + 1)));
+
   const httpServer = createHttpServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
@@ -201,72 +275,9 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
       if (path === "/dashboard/") return s ? await file(res, "dashboard.html", "text/html; charset=utf-8") : redirect(res, "/login");
       if (!path.startsWith("/api/")) return json(res, 404, { error: "Not Found" });
       if (!s) return json(res, 401, { error: "请先登录" });
-      const ctx = makeContext(cfg, { fetchImpl: opts.fetchImpl, caller: s.email, source: "dashboard", usage });
-
-      if (path === "/api/chime/preflight" && req.method === "POST") {
-        const body = await readJson(req, CHIME_JSON_LIMIT);
-        try { return json(res, 200, preflightChime(body)); } catch (e) { throw new HttpError(400, (e as Error).message); }
-      }
-
-      if (path === "/api/logout" && req.method === "POST") {
-        const sid = parseCookies(req.headers.cookie)[COOKIE]; if (sid) sessions.delete(sid);
-        res.setHeader("Set-Cookie", `${COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${google ? "; Secure" : ""}`);
-        return json(res, 200, { ok: true });
-      }
-      if (path === "/api/me") return json(res, 200, { email: s.email, expiresAt: new Date(s.expires).toISOString() });
-      if (path === "/api/status") {
-        return json(res, 200, {
-          version: VERSION, startedAt: new Date(startedAt).toISOString(), uptimeSec: Math.round((now() - startedAt) / 1000),
-          serverIdentity: cfg.userEmail, apiBase: cfg.readApiBase, readApiBase: cfg.readApiBase, writeApiBase: cfg.apiBase, apiKey: `${cfg.readKey.slice(0, 4)}***`,
-          mockApi: /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(cfg.readApiBase),
-          writeEnabled: cfg.enableWrite, usageEnabled: !!usage,
-          toolCount: available.length, hiddenWriteTools: ALL_TOOLS.length - available.length,
-          activeSessions: [...sessions.values()].filter((x) => x.expires > now()).length,
-        });
-      }
-      if (path === "/api/upstream-check") {
-        const t0 = now();
-        const r = await invokeTool(available.find((t) => t.name === "get_clients")!, { client_name: "__health_check__" }, { ...ctx, usage: undefined });
-        return json(res, 200, { ok: r.ok, ms: now() - t0, error: r.ok ? undefined : r.summary });
-      }
-      if (path === "/api/tools" && req.method === "GET") {
-        const schemas = await schemasReady;
-        return json(res, 200, {
-          tools: ALL_TOOLS.map((t) => ({ name: t.name, title: t.title, description: t.description, stage: t.stage, write: t.write,
-            enabled: available.includes(t), inputSchema: schemas.get(t.name) ?? null })),
-        });
-      }
-      if (path === "/api/tools/call" && req.method === "POST") {
-        const { name, arguments: args = {} } = (await readJson(req)) as { name?: string; arguments?: Record<string, unknown> };
-        const def = available.find((t) => t.name === name);
-        if (!def) return json(res, 404, { error: ALL_TOOLS.some((t) => t.name === name) ? "写入工具未开启（需要 ENABLE_WRITE=true）" : `没有这个工具：${name}` });
-        return json(res, 200, await invokeTool(def, args, ctx));
-      }
-
-      // ---- usage (stage 4) ----
-      if (path.startsWith("/api/usage") || path.startsWith("/api/tokens")) {
-        if (!usage) return json(res, 503, { error: "使用记录未开启" });
-        if (google && !s.identity) return json(res, 403, { error: "需要已验证的身份" });
-        const owner = google ? s.identity! : s.email;
-        const days = Math.min(Math.max(Number(url.searchParams.get("days")) || 7, 1), 365);
-        const since = new Date(now() - days * 86_400_000).toISOString();
-        if (path === "/api/usage/summary") return json(res, 200, { days, ...usage.summary(since) });
-        if (path === "/api/usage/calls") {
-          return json(res, 200, { calls: usage.calls({ since, limit: Number(url.searchParams.get("limit")) || 100,
-            caller: url.searchParams.get("caller") || undefined, tool: url.searchParams.get("tool") || undefined }) });
-        }
-        if (path === "/api/tokens" && req.method === "GET") return json(res, 200, { tokens: usage.tokens(owner) });
-        if (path === "/api/tokens" && req.method === "POST") {
-          const { label = "" } = (await readJson(req)) as { label?: string };
-          const { token, row } = usage.issueToken(owner, String(label).trim());
-          return json(res, 200, { token, row });
-        }
-        if (path === "/api/tokens/revoke" && req.method === "POST") {
-          const { id } = (await readJson(req)) as { id?: number };
-          return usage.revokeToken(owner, Number(id)) ? json(res, 200, { ok: true }) : json(res, 404, { error: "令牌不存在或已吊销" });
-        }
-      }
-      return json(res, 404, { error: "Not Found" });
+      const route = apiRoutes[`${req.method} ${path}`];
+      if (route) return await route({ req, res, url, s });
+      return knownApiPaths.has(path) ? json(res, 405, { error: "Method Not Allowed" }) : json(res, 404, { error: "Not Found" });
     } catch (e) {
       if (e instanceof HttpError) {
         console.error("web error:", e.message);

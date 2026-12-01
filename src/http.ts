@@ -45,7 +45,7 @@ export class ApiClient {
 
   get base() { return this.cfg.apiBase; }
 
-  async request(method: string, path: string, opts: { query?: Record<string, QueryValue>; body?: unknown } = {}): Promise<any> {
+  async request(method: string, path: string, opts: { query?: Record<string, QueryValue>; body?: unknown } = {}): Promise<unknown> {
     if (this.readOnly && method !== "GET") throw new Error(`只读连接（${this.cfg.apiBase}）不允许 ${method} 请求`);
     const url = new URL(`${this.cfg.apiBase}${path}`);
     for (const [k, v] of Object.entries(opts.query ?? {})) {

@@ -106,11 +106,12 @@ export const RAW_REPORT_TOOLS: ToolDef[] = SPECS.map((s) => defineTool({
     if (s.atLeastOne && !s.atLeastOne.some((k) => a[k] !== undefined)) throw new Error(`请至少提供其中一个参数：${s.atLeastOne.join("、")}`);
     if (typeof a.start_date === "string" && typeof a.end_date === "string") assertRange(a.start_date, a.end_date, MAX_RANGE_DAYS);
     const data = await api.get(s.path, (s.query ?? defaultQuery)(a));
-    let rows = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
+    const envelope = data !== null && typeof data === "object" && !Array.isArray(data) ? data as Record<string, unknown> : null;
+    let rows: unknown[] | null = Array.isArray(data) ? data : Array.isArray(envelope?.data) ? envelope.data : null;
     if (!rows) return { summary: `${s.title}：已返回`, data };
     // The upstream said there is more than it sent: keep its metadata and say so, so nobody sums a partial page as a full day.
-    if (!Array.isArray(data) && hasPaginationSignal(data, rows)) {
-      const { data: _rows, ...upstream_meta } = data;
+    if (envelope && hasPaginationSignal(envelope, rows)) {
+      const { data: _rows, ...upstream_meta } = envelope;
       return {
         summary: `${s.title}：上游只返回了部分数据（${rows.length} 行，带分页/截断标记）。这些行不完整，不能直接用来计算 spend；请缩小范围或加筛选后重试。`,
         data: { incomplete: true, upstream_meta, rows: rows.slice(0, MAX_ROWS) }, isError: true,
