@@ -58,7 +58,7 @@ Needs Node.js 22+ (uses `node:sqlite`).
 
 ### Deployment
 
-`scripts/deploy.sh <git ref>` checks the ref out in a separate deploy worktree (default `/home/ubuntu/deploy/tally`), runs `npm ci`, tests and builds there, restarts `tally-staging.service` and checks `/health`. The service runs from that worktree, so switching branches or rebuilding in the development checkout does not change what is deployed. The HTTP server stops gracefully on SIGTERM (in-flight requests finish, up to 25 s) and logs one line per request (method, path without query, status, duration) to the journal.
+Staging (`tally-staging.service`) runs `dist/` of this project folder with its `.env` and `data/usage.sqlite`. `scripts/deploy.sh` checks out `main`, pulls (fast-forward only), runs `npm ci` and `npm test` (which builds), restarts the service and checks `/health`; it refuses to run with uncommitted changes. Because the service runs this checkout, switching branches or rebuilding here changes what the next restart serves: deploy only from `main`. The HTTP server stops gracefully on SIGTERM (in-flight requests finish, up to 25 s) and logs one line per request (method, path without query, status, duration) to the journal.
 
 YouAppi report reads have a 90-second request timeout because the upstream can be slow; other API requests retain the 30-second timeout. A timeout does not prove the upstream stopped processing. HTTP 429 is reported with `Retry-After` when provided, and neither timeouts nor rate limits are automatically retried. These changes cannot remove the upstream provider's rate limits; clients and proxies may have their own shorter deadlines.
 

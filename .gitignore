@@ -4,4 +4,3 @@ dist/
 tmp/
 *.sqlite
 data/
-DEPLOYED_COMMIT

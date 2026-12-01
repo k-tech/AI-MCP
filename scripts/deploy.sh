@@ -1,29 +1,25 @@
 #!/usr/bin/env bash
-# Deploy a git ref of this repository to the staging service.
-#   scripts/deploy.sh [ref]        (default: current branch HEAD)
-# The service runs from a separate worktree so the development checkout can change freely.
+# Deploy the latest main to the staging service, which runs from this project folder.
+#   scripts/deploy.sh
+# The service runs dist/ of this checkout, so it refuses to deploy with local changes or from another branch.
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")/.." && pwd)"
-REF="${1:-HEAD}"
-DEPLOY_DIR="${TALLY_DEPLOY_DIR:-/home/ubuntu/deploy/tally}"
+cd "$(dirname "$0")/.."
 SERVICE="${TALLY_SERVICE:-tally-staging.service}"
 PORT="${TALLY_PORT:-8787}"
+BRANCH="${TALLY_DEPLOY_BRANCH:-main}"
 
-SHA="$(git -C "$REPO" rev-parse --verify "$REF^{commit}")"
-echo "deploying $REF ($SHA) to $DEPLOY_DIR"
-
-if [ ! -e "$DEPLOY_DIR/.git" ]; then
-  mkdir -p "$(dirname "$DEPLOY_DIR")"
-  git -C "$REPO" worktree add --detach "$DEPLOY_DIR" "$SHA"
-else
-  git -C "$DEPLOY_DIR" checkout --detach --force "$SHA"
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "working tree has uncommitted changes; commit or discard them before deploying" >&2
+  exit 1
 fi
+git checkout "$BRANCH"
+git pull --ff-only origin "$BRANCH"
+SHA="$(git rev-parse HEAD)"
+echo "deploying $BRANCH ($SHA)"
 
-cd "$DEPLOY_DIR"
 npm ci --no-audit --no-fund
-npm test
-echo "$SHA" > DEPLOYED_COMMIT
+npm test   # builds dist/ and runs the suite
 
 sudo systemctl restart "$SERVICE"
 for _ in $(seq 1 20); do
