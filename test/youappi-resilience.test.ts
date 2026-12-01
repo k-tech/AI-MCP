@@ -17,18 +17,31 @@ test("YouAppi report reads get a longer timeout without changing other reads or 
     await api.get("/ai/api/clients");
     await api.post("/ai/api/youappi_reports", {});
     assert.deepEqual(timeouts, [90_000, 90_000, 30_000, 30_000]);
-  } finally { timeout.mock.restore(); }
+  } finally {
+    timeout.mock.restore();
+  }
 });
 
 test("YouAppi timeouts and rate limits are reported without automatic repeat requests", async () => {
   let calls = 0;
-  const timedOut = new ApiClient(config, async () => { calls++; throw new DOMException("timed out", "TimeoutError"); });
+  const timedOut = new ApiClient(config, async () => {
+    calls++;
+    throw new DOMException("timed out", "TimeoutError");
+  });
   await assert.rejects(timedOut.get("/ai/api/youappi_reports"), /90 秒后超时/);
   assert.equal(calls, 1);
 
-  const bodyTimeout = new ApiClient(config, async () => new Response(new ReadableStream({
-    start(controller) { controller.error(new DOMException("timed out", "TimeoutError")); },
-  })));
+  const bodyTimeout = new ApiClient(
+    config,
+    async () =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.error(new DOMException("timed out", "TimeoutError"));
+          },
+        }),
+      ),
+  );
   await assert.rejects(bodyTimeout.get("/ai/api/youappi_reports"), /90 秒后超时/);
 
   calls = 0;
@@ -38,6 +51,8 @@ test("YouAppi timeouts and rate limits are reported without automatic repeat req
   });
   await assert.rejects(limited.get("/ai/api/youappi_reports"), /上游限流.*Retry-After：45/);
   assert.equal(calls, 1);
-  const limitedWithoutHeader = new ApiClient(config, async () => Response.json({ error: "provider rate limit reached" }, { status: 429 }));
+  const limitedWithoutHeader = new ApiClient(config, async () =>
+    Response.json({ error: "provider rate limit reached" }, { status: 429 }),
+  );
   await assert.rejects(limitedWithoutHeader.get("/ai/api/youappi_reports"), /请稍后再试/);
 });

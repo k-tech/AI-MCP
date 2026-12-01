@@ -10,7 +10,9 @@
   "scripts": {
     "build": "tsc",
     "test": "npm run build && node --test dist/test/*.test.js",
-    "start": "node dist/src/index.js"
+    "start": "node dist/src/index.js",
+    "format": "prettier --write src test web/app.js web/login.js web/js scripts",
+    "format:check": "prettier --check src test web/app.js web/login.js web/js scripts"
   },
   "license": "MIT",
   "dependencies": {
@@ -21,6 +23,7 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "prettier": "3.6.2",
     "typescript": "^5.5.2"
   }
 }

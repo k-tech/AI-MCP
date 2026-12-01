@@ -4,14 +4,30 @@ export const date = (what = "日期") => z.string().date().describe(`${what}，�
 /** Amount >= 0: number or numeric string (e.g. "125.50"). */
 export const amount = z.union([
   z.number().finite().nonnegative(),
-  z.string().trim().regex(/^\+?(?:\d+(?:\.\d*)?|\.\d+)$/, "必须是 >= 0 的数字"),
+  z
+    .string()
+    .trim()
+    .regex(/^\+?(?:\d+(?:\.\d*)?|\.\d+)$/, "必须是 >= 0 的数字"),
 ]);
 /** Integer >= 0: number or integer string. */
-export const count = z.union([z.number().int().nonnegative(), z.string().trim().regex(/^\+?\d+$/, "必须是 >= 0 的整数")]);
+export const count = z.union([
+  z.number().int().nonnegative(),
+  z
+    .string()
+    .trim()
+    .regex(/^\+?\d+$/, "必须是 >= 0 的整数"),
+]);
 /** Rate (net/gross CPI): >= 0 or "N/A" for dynamic. */
 export const rate = z.union([amount, z.literal("N/A")]);
 /** Margin %: any finite number (may be negative) or "N/A". */
-export const margin = z.union([z.number().finite(), z.string().trim().regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/, "必须是数字"), z.literal("N/A")]);
+export const margin = z.union([
+  z.number().finite(),
+  z
+    .string()
+    .trim()
+    .regex(/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/, "必须是数字"),
+  z.literal("N/A"),
+]);
 
 export function assertRange(start: string, end: string, maxDays = 366) {
   const days = (Date.parse(end) - Date.parse(start)) / 86_400_000;
@@ -29,7 +45,12 @@ export const round2 = (n: number) => toCents(n) / 100;
  */
 export const withinTolerance = (a: number, b: number, tolerance = 0.01) => Math.abs(a - b) <= tolerance + 1e-9;
 /** Tolerance input shared by the reconciliation tools. */
-export const tolerance = z.number().finite().nonnegative().optional().describe("Differences up to this amount count as a match (default 0.01)");
+export const tolerance = z
+  .number()
+  .finite()
+  .nonnegative()
+  .optional()
+  .describe("Differences up to this amount count as a match (default 0.01)");
 
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** Calendar date "today" in an IANA timezone (default REPORT_TIME_ZONE, else Asia/Shanghai). */

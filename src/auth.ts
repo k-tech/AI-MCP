@@ -1,7 +1,6 @@
 import { createHmac } from "node:crypto";
 
-const b64url = (input: Buffer | string) =>
-  Buffer.from(input).toString("base64url");
+const b64url = (input: Buffer | string) => Buffer.from(input).toString("base64url");
 
 /**
  * HS256 JWT identical in shape to the original server:

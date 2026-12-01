@@ -14,7 +14,19 @@ test("known partial pagination fails closed and arrays remain usable", () => {
   assert.deepEqual(completeRows([1], "report"), [1]);
 });
 test("invalid date, id and null amount are counted and stop aggregation", () => {
-  assert.throws(() => validateRows([{ date: null, click_url_id: null, amount: null }, { date: "2026-02-30", click_url_id: 0, amount: 2 }], "direct", "date", ["amount"]), /"invalid_date":2,"invalid_id":2,"invalid_amount":1/);
+  assert.throws(
+    () =>
+      validateRows(
+        [
+          { date: null, click_url_id: null, amount: null },
+          { date: "2026-02-30", click_url_id: 0, amount: 2 },
+        ],
+        "direct",
+        "date",
+        ["amount"],
+      ),
+    /"invalid_date":2,"invalid_id":2,"invalid_amount":1/,
+  );
 });
 test("currency is not assumed, mixed currencies fail, and missing currency is visible", () => {
   assert.throws(() => currencyInfo([{ currency: "USD" }, { currency: "EUR" }]), /多种币种/);

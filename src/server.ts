@@ -4,7 +4,13 @@ import { ApiClient, type FetchLike } from "./http.js";
 import { invokeTool, toMcpContent, type ToolContext, type ToolDef } from "./tools/registry.js";
 import { whoami } from "./tools/meta.js";
 import { getClients } from "./tools/clients.js";
-import { getDirectSpends, getClickUrlHistories, createDirectSpend, updateDirectSpend, updateClickUrlPrices } from "./tools/spend.js";
+import {
+  getDirectSpends,
+  getClickUrlHistories,
+  createDirectSpend,
+  updateDirectSpend,
+  updateClickUrlPrices,
+} from "./tools/spend.js";
 import { getVendors, getCampaigns, getReportNames, getClientReportSpends } from "./tools/reports.js";
 import { getUsageStats } from "./tools/usage.js";
 import { findDirectSpend, createDirectSpendFromSources } from "./tools/finder.js";
@@ -18,9 +24,24 @@ import { previewSuppliedSpendReport } from "./tools/supplied-report.js";
 export { VERSION };
 
 export const ALL_TOOLS: ToolDef[] = [
-  whoami, getClients,
-  getDirectSpends, getClickUrlHistories, findDirectSpend, previewSuppliedSpendReport, createDirectSpend, createDirectSpendFromSources, updateDirectSpend, updateClickUrlPrices,
-  getVendors, getCampaigns, getReportNames, getClientReportSpends, getClientReportOverview, compareClientReport, getVendorReportOverview, compareVendorReport,
+  whoami,
+  getClients,
+  getDirectSpends,
+  getClickUrlHistories,
+  findDirectSpend,
+  previewSuppliedSpendReport,
+  createDirectSpend,
+  createDirectSpendFromSources,
+  updateDirectSpend,
+  updateClickUrlPrices,
+  getVendors,
+  getCampaigns,
+  getReportNames,
+  getClientReportSpends,
+  getClientReportOverview,
+  compareClientReport,
+  getVendorReportOverview,
+  compareVendorReport,
   getUsageStats,
   ...RAW_REPORT_TOOLS,
 ];
@@ -42,19 +63,37 @@ Entering a direct spend when the user did NOT give amounts — do not ask first,
 /** Tools available under this config: write tools only when ENABLE_WRITE=true. */
 export const toolsFor = (cfg: Config) => ALL_TOOLS.filter((t) => cfg.enableWrite || !t.write);
 
-export interface ServerOptions { fetchImpl?: FetchLike; caller?: string; source?: Source; usage?: UsageStore }
+export interface ServerOptions {
+  fetchImpl?: FetchLike;
+  caller?: string;
+  source?: Source;
+  usage?: UsageStore;
+}
 
 export function makeContext(cfg: Config, opts: ServerOptions = {}): ToolContext {
-  const read = new ApiClient({ apiBase: cfg.readApiBase, key: cfg.readKey, secret: cfg.readSecret }, opts.fetchImpl, true);
+  const read = new ApiClient(
+    { apiBase: cfg.readApiBase, key: cfg.readKey, secret: cfg.readSecret },
+    opts.fetchImpl,
+    true,
+  );
   const write = new ApiClient(cfg, opts.fetchImpl);
-  return { cfg, api: read, writeApi: write, caller: opts.caller ?? cfg.userEmail, source: opts.source ?? "stdio", usage: opts.usage };
+  return {
+    cfg,
+    api: read,
+    writeApi: write,
+    caller: opts.caller ?? cfg.userEmail,
+    source: opts.source ?? "stdio",
+    usage: opts.usage,
+  };
 }
 
 export function createServer(cfg: Config, opts: ServerOptions = {}): McpServer {
   const server = new McpServer({ name: "tally", version: VERSION }, { instructions: SERVER_INSTRUCTIONS });
   const ctx = makeContext(cfg, opts);
   for (const def of toolsFor(cfg)) {
-    server.tool(def.name, def.description, def.schema, async (args: unknown) => toMcpContent(await invokeTool(def, args, ctx)));
+    server.tool(def.name, def.description, def.schema, async (args: unknown) =>
+      toMcpContent(await invokeTool(def, args, ctx)),
+    );
   }
   return server;
 }

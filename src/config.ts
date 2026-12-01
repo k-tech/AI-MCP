@@ -35,7 +35,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   if (problems.length) throw new Error(`Invalid configuration:\n- ${problems.join("\n- ")}`);
   const readApiBase = (env.FEEDMOB_READ_API_BASE ?? "").trim().replace(/\/+$/, "") || apiBase;
-  if (readApiBase && !/^https?:\/\//.test(readApiBase)) throw new Error("Invalid configuration:\n- FEEDMOB_READ_API_BASE must start with http:// or https://");
+  if (readApiBase && !/^https?:\/\//.test(readApiBase))
+    throw new Error("Invalid configuration:\n- FEEDMOB_READ_API_BASE must start with http:// or https://");
   const readKey = (env.FEEDMOB_READ_KEY ?? "").trim() || key;
   const readSecret = (env.FEEDMOB_READ_SECRET ?? "").trim() || secret;
   const enableWrite = (env.ENABLE_WRITE ?? "").trim().toLowerCase() === "true";

@@ -7,7 +7,12 @@ import { loadConfig } from "../src/config.js";
 import { generateToken } from "../src/auth.js";
 import { createServer } from "../src/server.js";
 
-const env = { FEEDMOB_API_BASE: "https://api.test/", FEEDMOB_KEY: "k123456", FEEDMOB_SECRET: "s3cret", FEEDMOB_USER_EMAIL: "Leo@FeedMob.com" };
+const env = {
+  FEEDMOB_API_BASE: "https://api.test/",
+  FEEDMOB_KEY: "k123456",
+  FEEDMOB_SECRET: "s3cret",
+  FEEDMOB_USER_EMAIL: "Leo@FeedMob.com",
+};
 
 test("config: valid env is normalised", () => {
   const c = loadConfig(env);
