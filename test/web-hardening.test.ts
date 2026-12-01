@@ -113,3 +113,15 @@ test("console API answers 405 for a known path with the wrong method and 404 for
     assert.equal((await fetch(base + "/api/me")).status, 401);
   } finally { server.close(); }
 });
+
+test("console view modules are served by name only", async () => {
+  const { server, base } = await serve();
+  try {
+    const ok = await fetch(base + "/assets/js/core.js");
+    assert.equal(ok.status, 200); assert.match(ok.headers.get("content-type") ?? "", /javascript/);
+    assert.match(await ok.text(), /export const esc/);
+    assert.equal((await fetch(base + "/assets/js/nope.js")).status, 404);
+    assert.equal((await fetch(base + "/assets/js/..%2F..%2Fpackage.js")).status, 404);
+    assert.match(await (await fetch(base + "/assets/app.js")).text(), /from "\.\/js\/core\.js"/);
+  } finally { server.close(); }
+});

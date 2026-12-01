@@ -50,6 +50,9 @@ const PUBLIC_ASSETS: Record<string, [string, string]> = {
   "/assets/login.js": ["login.js", "text/javascript; charset=utf-8"],
 };
 
+/** Console view modules served from web/js/ (imported by web/app.js). */
+const VIEW_MODULES = new Set(["core", "overview", "clients", "spend", "reports", "usage", "tokens", "tools"]);
+
 export interface WebAppOptions {
   accessToken: string; fetchImpl?: FetchLike; usage?: UsageStore; now?: () => number; googleLogin?: GoogleLogin;
   /** Log one line per request (method, path without query, status, duration). */
@@ -220,6 +223,9 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
 
       // ---- public pages / assets ----
       if (path in PUBLIC_ASSETS) return await file(res, ...PUBLIC_ASSETS[path]);
+      // Console view modules (web/js/*.js); the strict name pattern keeps paths inside that directory.
+      const viewModule = /^\/assets\/js\/([a-z][a-z0-9-]*)\.js$/.exec(path)?.[1];
+      if (viewModule) return VIEW_MODULES.has(viewModule) ? await file(res, `js/${viewModule}.js`, "text/javascript; charset=utf-8") : json(res, 404, { error: "Not Found" });
       if (path === "/login") return session(req) ? redirect(res, "/dashboard/") : await file(res, google ? "login-team.html" : "login.html", "text/html; charset=utf-8");
 
       if (req.method === "POST" && !sameOrigin(req)) return json(res, 403, { error: "请求来源无效" });
