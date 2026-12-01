@@ -24,7 +24,7 @@ test("get_direct_spends: sends array filter and totals per click URL", async () 
   assert.equal(r.ok, true);
   assert.deepEqual(api.seen[0].query.getAll("click_url_ids[]"), ["1", "2"]);
   const d = r.data as any;
-  assert.deepEqual(d.totals, { net: 16.5, gross: 34, rows: 3 });
+  assert.deepEqual(d.totals, { net: 16.5, gross: 34, rows: 3, days: 2 });
   assert.deepEqual(d.by_click_url[0], { click_url_id: 1, campaign_name: "A", days: 2, net: 15.5, gross: 30, margin_pct: 48.33 });
 });
 

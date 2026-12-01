@@ -11,6 +11,26 @@ export class ApiError extends Error {
 }
 
 const MAX_DETAIL = 500;
+/** Upstream answers are buffered and parsed in memory; refuse anything larger instead of exhausting the process. */
+export const MAX_RESPONSE_BYTES = 50 * 1024 * 1024;
+
+async function readText(res: Response, limit: number): Promise<string> {
+  const tooLarge = () => new Error(`FeedMob API 响应超过 ${Math.round(limit / 1024 / 1024)} MB，已停止读取；请缩小日期范围或加筛选条件。`);
+  const declared = Number(res.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > limit) { await res.body?.cancel().catch(() => {}); throw tooLarge(); }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > limit) { await reader.cancel().catch(() => {}); throw tooLarge(); }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
 
 const STATUS_TEXT: Record<number, string> = {
   400: "Bad Request",
@@ -21,7 +41,7 @@ const STATUS_TEXT: Record<number, string> = {
 };
 
 export class ApiClient {
-  constructor(private cfg: Pick<Config, "apiBase" | "key" | "secret">, private fetchImpl: FetchLike = fetch, private readOnly = false) {}
+  constructor(private cfg: Pick<Config, "apiBase" | "key" | "secret">, private fetchImpl: FetchLike = fetch, private readOnly = false, private maxResponseBytes = MAX_RESPONSE_BYTES) {}
 
   get base() { return this.cfg.apiBase; }
 
@@ -63,7 +83,7 @@ export class ApiClient {
       throw new ApiError(res.status, `FeedMob API 把请求重定向了${sso}：${method} ${path} → ${to.slice(0, 120)}。没有收到成功响应。常见原因：这个环境上没有该接口（路由未部署）、找不到记录、或该 key 没有权限。请到后台核对这条数据是否已被修改。`);
     }
 
-    const text = await res.text().catch(handleTimeout);
+    const text = await readText(res, this.maxResponseBytes).catch(handleTimeout);
     let data: unknown = text;
     try { data = text ? JSON.parse(text) : null; } catch { /* keep raw text */ }
 

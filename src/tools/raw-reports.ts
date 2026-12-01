@@ -3,11 +3,13 @@
 import { z, type ZodRawShape } from "zod";
 import { defineTool, type ToolDef } from "./registry.js";
 import type { QueryValue } from "../http.js";
-import { date } from "./schemas.js";
+import { date, assertRange } from "./schemas.js";
 import { aggregateRemerge } from "./remerge-safety.js";
-import { completeRows } from "./report-safety.js";
+import { completeRows, hasPaginationSignal } from "./report-safety.js";
 
 const MAX_ROWS = 300;
+/** Longest date range a raw report call may ask for; the upstream answer is held in memory in full. */
+const MAX_RANGE_DAYS = 92;
 const SPEND_HINT = " Combine with get_click_url_histories (CPI, margin, paid action) to work out a click URL's spend for one day.";
 const ids = (what: string) => z.array(z.coerce.number().int().positive()).min(1).describe(what);
 const range = { start_date: date("开始日期"), end_date: date("结束日期") };
@@ -102,9 +104,18 @@ export const RAW_REPORT_TOOLS: ToolDef[] = SPECS.map((s) => defineTool({
   async run(args, { api }) {
     const a = args as Record<string, unknown>;
     if (s.atLeastOne && !s.atLeastOne.some((k) => a[k] !== undefined)) throw new Error(`请至少提供其中一个参数：${s.atLeastOne.join("、")}`);
+    if (typeof a.start_date === "string" && typeof a.end_date === "string") assertRange(a.start_date, a.end_date, MAX_RANGE_DAYS);
     const data = await api.get(s.path, (s.query ?? defaultQuery)(a));
     let rows = Array.isArray(data) ? data : Array.isArray(data?.data) ? data.data : null;
     if (!rows) return { summary: `${s.title}：已返回`, data };
+    // The upstream said there is more than it sent: keep its metadata and say so, so nobody sums a partial page as a full day.
+    if (!Array.isArray(data) && hasPaginationSignal(data, rows)) {
+      const { data: _rows, ...upstream_meta } = data;
+      return {
+        summary: `${s.title}：上游只返回了部分数据（${rows.length} 行，带分页/截断标记）。这些行不完整，不能直接用来计算 spend；请缩小范围或加筛选后重试。`,
+        data: { incomplete: true, upstream_meta, rows: rows.slice(0, MAX_ROWS) }, isError: true,
+      };
+    }
     const isRemerge = s.name === "get_remerge_reports" || s.name === "get_remerge_reports_geo";
     const sourceCount = rows.length;
     if (isRemerge) rows = aggregateRemerge(completeRows(data, "Remerge report"), s.name.endsWith("_geo"));

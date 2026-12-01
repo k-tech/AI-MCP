@@ -19,12 +19,15 @@ const metricFields = {
   audit_comment: z.string().max(500).optional().describe("Reason for the change; the caller's email is added automatically"),
 };
 
+/** Rows returned to the caller; totals always cover every row. */
+const MAX_SPEND_ROWS = 2000;
+
 export const getDirectSpends = defineTool({
   name: "get_direct_spends", title: "查询 Spend", stage: 2, write: false,
   description: "Daily FeedMob net/gross spend per click URL for a date range. Filter by click_url_ids and/or client_id (at least one is needed to get rows). Returns rows plus totals per click URL.",
   schema: {
     start_date: date("开始日期"), end_date: date("结束日期"),
-    click_url_ids: z.array(z.coerce.number().int().positive()).optional().describe("Click URL IDs"),
+    click_url_ids: z.array(z.coerce.number().int().positive()).max(500).optional().describe("Click URL IDs (at most 500)"),
     client_id: z.coerce.number().int().positive().optional().describe("Client ID"),
   },
   async run({ start_date, end_date, click_url_ids, client_id }, { api }) {
@@ -41,7 +44,14 @@ export const getDirectSpends = defineTool({
     const totals = [...byClickUrl.values()].map((g) => ({ ...g, net: round2(g.net), gross: round2(g.gross), margin_pct: g.gross ? round2((1 - g.net / g.gross) * 100) : null }))
       .sort((a, b) => b.gross - a.gross);
     const net = round2(totals.reduce((s, t) => s + t.net, 0)), gross = round2(totals.reduce((s, t) => s + t.gross, 0));
-    return { summary: `${rows.length} 行，${totals.length} 个 click URL，合计 net ${net} / gross ${gross}`, data: { currency_info, completeness_warning: completenessWarning, totals: { net, gross, rows: rows.length }, by_click_url: totals, rows } };
+    const days = new Set(rows.map((r) => r.date)).size;
+    const truncated = rows.length > MAX_SPEND_ROWS;
+    const note = truncated ? `；明细只返回前 ${MAX_SPEND_ROWS} 行（合计按全部 ${rows.length} 行计算），要看全部明细请缩小日期或 click URL 范围` : "";
+    return {
+      summary: `${rows.length} 行，${totals.length} 个 click URL，合计 net ${net} / gross ${gross}${note}`,
+      data: { currency_info, completeness_warning: completenessWarning, totals: { net, gross, rows: rows.length, days }, by_click_url: totals,
+        rows: truncated ? rows.slice(0, MAX_SPEND_ROWS) : rows, ...(truncated ? { rows_truncated: true } : {}) },
+    };
   },
 });
 

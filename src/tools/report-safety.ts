@@ -1,13 +1,18 @@
 import { z } from "zod";
 
 // Only recognize pagination signals; do not infer a pagination protocol.
+/** True when a `{ data: [...] }` envelope carries a known "there is more" signal (has_more, next page, total > rows, …). */
+export function hasPaginationSignal(o: Record<string, any>, rows: unknown[]): boolean {
+  const meta = [o, o.meta, o.pagination].filter(x => x && typeof x === "object");
+  return meta.some(m => m.truncated === true || m.has_more === true || m.has_next_page === true || m.next_page || m.next || m.next_cursor
+    || (typeof m.total_rows === "number" && m.total_rows > rows.length) || (typeof m.total === "number" && m.total > rows.length));
+}
 export function completeRows<T>(value: unknown, source: string): T[] {
   if (Array.isArray(value)) return value as T[];
   if (!value || typeof value !== "object") throw new Error(`${source} 返回格式无效`);
   const o = value as Record<string, any>, rows = o.data;
   if (!Array.isArray(rows)) throw new Error(`${source} 返回格式无效`);
-  const meta = [o, o.meta, o.pagination].filter(x => x && typeof x === "object");
-  if (o.error || meta.some(m => m.truncated === true || m.has_more === true || m.has_next_page === true || m.next_page || m.next || m.next_cursor || (typeof m.total_rows === "number" && m.total_rows > rows.length) || (typeof m.total === "number" && m.total > rows.length))) throw new Error(`${source} 返回错误或已知分页/截断，无法安全统计`);
+  if (o.error || hasPaginationSignal(o, rows)) throw new Error(`${source} 返回错误或已知分页/截断，无法安全统计`);
   return rows as T[];
 }
 export const completenessWarning = "上游裸数组或未识别的分页元数据无法证明结果完整，请核实上游。";

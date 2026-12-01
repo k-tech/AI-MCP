@@ -149,7 +149,7 @@
       $("spTiles").hidden = $("spResult").hidden = $("spDailyPanel").hidden = false;
       $("spNet").textContent = money(d.totals.net); $("spGross").textContent = money(d.totals.gross);
       $("spMargin").textContent = d.totals.gross ? pct((1 - d.totals.net / d.totals.gross) * 100) : "—";
-      $("spCount").textContent = `${d.by_click_url.length} / ${new Set(d.rows.map((r) => r.date)).size}`;
+      $("spCount").textContent = `${d.by_click_url.length} / ${d.totals.days ?? new Set(d.rows.map((r) => r.date)).size}`;
       $("spByUrl").innerHTML = d.by_click_url.length ? d.by_click_url.map((u) => `<tr><td class="mono">${esc(u.click_url_id)}</td><td>${esc(u.campaign_name)}</td>
         <td class="num">${esc(u.days)}</td><td class="num">${money(u.net)}</td><td class="num">${money(u.gross)}</td><td class="num">${pct(u.margin_pct)}</td></tr>`).join("") : empty(6, "这段时间没有 spend");
       $("spPeriods").innerHTML = rates.periods.length ? rates.periods.map((p) => `<tr><td class="mono">${esc(p.click_url_id)}</td><td class="mono">${esc(p.from)}</td><td class="mono">${esc(p.to)}</td>
