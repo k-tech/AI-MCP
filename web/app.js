@@ -248,17 +248,18 @@
     btn.disabled = true; box.innerHTML = `<p class="muted" style="font-size:13px">查找中…（会查已有记录、AppsFlyer/Kochava、内部 report 和后台任务）</p>`;
     try {
       const r = await mustTool("find_direct_spend", { click_url_id: id, spend_date: day });
-      const f = r.data, pill = { ready: "ok", partial: "warn", not_found: "err", exists: "idle" }[f.status], label = { ready: "找到了", partial: "只找到一部分", not_found: "没找到", exists: "已有记录" }[f.status];
+      const f = r.data, pill = { ready: "ok", partial: "warn", not_found: "err", exists: "idle", source_error: "err" }[f.status] || "err", label = { ready: "找到了", partial: "只找到一部分", not_found: "没找到", exists: "已有记录", source_error: "数据源出错" }[f.status] || esc(f.status);
+      const fill = f.status === "ready" || f.status === "partial";
       const side = (name, s) => `<tr><td>${name}</td><td class="num">${esc(s.value ?? "—")}</td><td>${esc(s.how)}</td></tr>`;
       box.innerHTML = `<div class="confirm" style="border-color:var(--line);background:var(--sunk)">
         <p><span class="pill ${pill}">${label}</span> ${esc(f.advice)}</p>
-        ${f.status === "exists" ? "" : `<div class="tbl-wrap"><table><thead><tr><th></th><th class="num">金额</th><th>怎么来的</th></tr></thead><tbody>${side("Gross", f.gross)}${side("Net", f.net)}</tbody></table></div>`}
+        ${!fill ? "" : `<div class="tbl-wrap"><table><thead><tr><th></th><th class="num">金额</th><th>怎么来的</th></tr></thead><tbody>${side("Gross", f.gross)}${side("Net", f.net)}</tbody></table></div>`}
         ${f.job ? `<p class="muted" style="font-size:12.5px">后台任务 ${esc(f.job.name)}：gross 来自“${esc(f.job.gross_source)}”，net 来自“${esc(f.job.net_source)}”</p>` : ""}
         ${f.rate ? `<p class="muted" style="font-size:12.5px">当天单价：net CPI ${f.rate.net_cpi === -1 ? "动态" : esc(f.rate.net_cpi)} / gross CPI ${f.rate.gross_cpi === -1 ? "动态" : esc(f.rate.gross_cpi)} / margin ${esc(f.rate.margin ?? "动态")}${f.rate.margin == null ? "" : "%"}，计费方式 ${esc(f.rate.client_paid_action || "")} / ${esc(f.rate.vendor_paid_action || "")}</p>` : ""}</div>`;
-      if (f.gross.value !== null && f.status !== "exists") get("gross_spend").value = f.gross.value;
-      if (f.net.value !== null && f.status !== "exists") get("net_spend").value = f.net.value;
+      if (f.gross.value !== null && fill) get("gross_spend").value = f.gross.value;
+      if (f.net.value !== null && fill) get("net_spend").value = f.net.value;
       if (f.proposal?.installs_count !== undefined) get("installs_count").value = f.proposal.installs_count;
-      if (f.status === "ready" || f.status === "partial") {
+      if (fill) {
         if (!get("audit_comment").value.trim()) get("audit_comment").value = `自动查找：gross = ${f.gross.how}；net = ${f.net.how}`.slice(0, 480);
         toast(f.status === "ready" ? "已填好金额，核对后点“预览”" : "只填了一项，另一项需要你补上");
       }

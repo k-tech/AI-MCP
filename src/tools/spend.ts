@@ -3,7 +3,7 @@ import { z } from "zod";
 import { defineTool, type ToolContext } from "./registry.js";
 import { ApiError, rowsOf } from "../http.js";
 import { completeRows, validateRows, currencyInfo, completenessWarning, validAmount } from "./report-safety.js";
-import { amount, count, date, rate, margin, assertRange, round2 } from "./schemas.js";
+import { amount, count, date, rate, margin, assertRange, round2, firstOpenDay } from "./schemas.js";
 
 export interface SpendRow { click_url_id: number; campaign_name: string; date: string; feedmob_net_spend: number; feedmob_gross_spend: number }
 export interface RateRow { click_url_id: number; campaign_name: string; vendor_name: string; date: string; gross_cpi: number; net_cpi: number; margin: number | null; client_paid_action?: string; vendor_paid_action?: string }
@@ -124,7 +124,7 @@ export const updateClickUrlPrices = defineTool({
     on_behalf_of_user_id: z.coerce.number().int().positive().optional().describe("FeedMob user ID of the requester, recorded in the audit"),
   },
   async run({ click_url_id, prices, confirm = false, on_behalf_of_user_id }, { writeApi: api }) {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = firstOpenDay();
     const future = prices.filter((p) => p.spend_date >= today).map((p) => p.spend_date);
     if (future.length) throw new Error(`只能修改今天之前的单价：${future.join(", ")}`);
     try {

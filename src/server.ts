@@ -30,7 +30,7 @@ export const SERVER_INSTRUCTIONS = `Tally: FeedMob spend, rate and report tools.
 Environments (see whoami): read-only tools read the READ environment; write tools (create/update) write to the WRITE environment and do their own lookups there. When they differ (e.g. read = production, write = staging), a record or ID seen with a read tool may not exist where writes go — let the write tools look it up themselves.
 
 Entering a direct spend when the user did NOT give amounts — do not ask first, look it up:
-1. find_direct_spend(click_url_id, spend_date). If status is ready, show the amounts and how each was computed, then create after the user agrees (create_direct_spend_from_sources with confirm: true).
+1. find_direct_spend(click_url_id, spend_date). If status is ready, show the amounts and how each was computed, then create after the user agrees (create_direct_spend_from_sources with confirm: true plus the previewed expected_net_spend / expected_gross_spend). If status is source_error, a source could not be read: do not write; retry later or ask the user.
 2. If partial / not_found: get_direct_spend_job_stats(click_url_id) tells where gross and net come from, and get_click_url_histories gives that day's net/gross CPI, margin and paid actions.
    - MMP source (AppsFlyer, Kochava, Singular, Adjust, conversion records): gross = count of client_paid_action × gross CPI; net = count of vendor_paid_action × net CPI.
    - Partner report (Samsung, YouAppi, Kayzen, Jampp, Remerge, Pubmatic, Beeswax, InMobi, Smadex, Liftoff): net = partner net spend for that click URL/day.

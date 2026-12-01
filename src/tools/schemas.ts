@@ -19,3 +19,20 @@ export function assertRange(start: string, end: string, maxDays = 366) {
   if (days > maxDays) throw new Error(`日期范围不能超过 ${maxDays} 天`);
 }
 export const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Integer cents, rounding half away from zero on the decimal value (1.005 → 101, not 100 as with naive float maths). */
+export const toCents = (n: number) => Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(15)));
+
+const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
+/** Calendar date "today" in an IANA timezone (default REPORT_TIME_ZONE, else Asia/Shanghai). */
+export const businessToday = (now = Date.now(), timeZone = process.env.REPORT_TIME_ZONE || "Asia/Shanghai") =>
+  new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
+/**
+ * Spend and prices are only final for days that are over everywhere that matters: before today in UTC
+ * (what the backend and MMP daily rows use) and before today in the business timezone. Takes the earlier one.
+ */
+export const firstOpenDay = (now = Date.now()) => [isoDay(now), businessToday(now)].sort()[0];
+export function assertClosedDay(day: string, what = "日期", now = Date.now()) {
+  const open = firstOpenDay(now);
+  if (day >= open) throw new Error(`${what} ${day} 还没结束或在未来：只能处理 ${open} 之前的日期`);
+}
