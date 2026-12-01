@@ -153,7 +153,7 @@ test("web: Chime preflight accepts near-limit quoted CSV and rejects oversized d
   const rejected = await post("/api/chime/preflight", oversized, cookie);
   assert.equal(rejected.status, 400); assert.match((await rejected.json()).error, /800,000/);
   const otherRoute = await post("/api/tools/call", { name: "get_clients", arguments: { padding: "x".repeat(1_000_001) } }, cookie);
-  assert.equal(otherRoute.status, 400); assert.match((await otherRoute.json()).error, /请求体过大/);
+  assert.equal(otherRoute.status, 413); assert.match((await otherRoute.json()).error, /请求体过大/);
   assert.equal(api.seen.length, seen); assert.equal(usage.calls().length, calls);
 });
 

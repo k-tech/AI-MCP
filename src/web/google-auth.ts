@@ -3,6 +3,9 @@ import { createHash, randomBytes } from "node:crypto";
 import { isFeedmobEmail } from "../config.js";
 import type { VerifiedTokenOwner } from "../usage.js";
 
+/** Tolerated difference between our clock and Google's (google-auth-library uses the same default). */
+const CLOCK_SKEW_SEC = 300;
+
 export interface GoogleSettings { clientId: string; clientSecret: string; callbackUrl: string }
 export interface GoogleTransaction { state: string; nonce: string; verifier: string; expires: number }
 
@@ -32,7 +35,17 @@ export class GoogleLogin {
     const ticket = await this.client.verifyIdToken({ idToken: tokens.id_token, audience: this.settings.clientId });
     const claims = ticket.getPayload();
     const now = Math.floor(Date.now() / 1000);
-    if (!claims || typeof claims.sub !== "string" || !/^[\x21-\x7e]{1,255}$/.test(claims.sub) || !claims.exp || claims.exp <= now || !claims.iat || claims.iat > now || claims.nonce !== transaction.nonce || claims.email_verified !== true || claims.hd !== "feedmob.com" || !claims.email || !isFeedmobEmail(claims.email) || (claims.azp && claims.azp !== this.settings.clientId)) throw new Error("Identity claims rejected");
+    const ok = !!claims
+      && typeof claims.sub === "string" && /^[\x21-\x7e]{1,255}$/.test(claims.sub)
+      && !!claims.exp && claims.exp > now
+      // A server clock slightly behind Google's must not reject a fresh token as "issued in the future".
+      && !!claims.iat && claims.iat <= now + CLOCK_SKEW_SEC
+      && claims.nonce === transaction.nonce
+      && claims.email_verified === true
+      && claims.hd === "feedmob.com"
+      && !!claims.email && isFeedmobEmail(claims.email)
+      && (!claims.azp || claims.azp === this.settings.clientId);
+    if (!ok || !claims?.email) throw new Error("Identity claims rejected");
     // Google accepts two equivalent issuer spellings; store one stable namespace.
     return { issuer: "https://accounts.google.com", subject: claims.sub, email: claims.email.trim().toLowerCase() };
   }

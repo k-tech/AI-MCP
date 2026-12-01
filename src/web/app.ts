@@ -25,13 +25,40 @@ const COOKIE = "aimcp_sid";
 // plus up to ten escaped 200-character filenames and JSON envelope overhead.
 const CHIME_JSON_LIMIT = 4_820_000;
 
+// Pending Google logins live in memory for five minutes; cap them so anonymous POSTs cannot grow the map without bound.
+const MAX_PENDING_LOGINS = 1_000;
+const SWEEP_INTERVAL_MS = 60_000;
+const SECURITY_HEADERS = {
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "same-origin",
+  "Content-Security-Policy": [
+    "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:", "connect-src 'self'", "object-src 'none'",
+    "base-uri 'none'", "frame-ancestors 'none'", "form-action 'self' https://accounts.google.com",
+  ].join("; "),
+};
+
+/** An error whose message is safe to show the caller, with the HTTP status to answer with. */
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 const PUBLIC_ASSETS: Record<string, [string, string]> = {
   "/assets/style.css": ["style.css", "text/css; charset=utf-8"],
   "/assets/app.js": ["app.js", "text/javascript; charset=utf-8"],
   "/assets/login.js": ["login.js", "text/javascript; charset=utf-8"],
 };
 
-export interface WebAppOptions { accessToken: string; fetchImpl?: FetchLike; usage?: UsageStore; now?: () => number; googleLogin?: GoogleLogin }
+export interface WebAppOptions {
+  accessToken: string; fetchImpl?: FetchLike; usage?: UsageStore; now?: () => number; googleLogin?: GoogleLogin;
+  /** Log one line per request (method, path without query, status, duration). */
+  accessLog?: boolean;
+  /** Directory of the console pages and assets (tests only). */
+  webDir?: string;
+  /** Cap on pending Google logins (tests only). */
+  maxPendingLogins?: number;
+}
 interface Session { email: string; expires: number; identity?: VerifiedTokenOwner }
 
 export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
@@ -43,6 +70,9 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
   const origin = google ? new URL(google.settings.callbackUrl).origin : null;
   const { usage } = opts;
   const available = toolsFor(cfg);
+  const webDir = opts.webDir ?? WEB_DIR;
+  const maxPendingLogins = opts.maxPendingLogins ?? MAX_PENDING_LOGINS;
+  const file = (res: ServerResponse, name: string, type: string) => sendFile(res, join(webDir, name), type);
 
   // JSON schemas of the tools, produced by the MCP SDK (same thing Claude sees).
   // Built with writes on so disabled write tools can still be previewed; calls are still gated by `available`.
@@ -75,10 +105,27 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
     if (sid) sessions.delete(sid);
     return undefined;
   };
+  /** Browser requests that change state must come from our own origin (exact callback origin in team mode, same host locally). */
+  const sameOrigin = (req: IncomingMessage): boolean => {
+    const given = req.headers.origin;
+    if (origin) return given === origin;
+    if (!given) return true; // non-browser client; readJson still requires application/json, which a cross-site form cannot send
+    try { return new URL(given).host === req.headers.host; } catch { return false; }
+  };
+  const sweep = setInterval(() => {
+    const t = now();
+    for (const [key, value] of transactions) if (value.expires <= t) transactions.delete(key);
+    for (const [key, value] of sessions) if (value.expires <= t) sessions.delete(key);
+  }, SWEEP_INTERVAL_MS);
+  sweep.unref();
 
-  return createHttpServer(async (req, res) => {
+  const httpServer = createHttpServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://localhost");
     const path = url.pathname;
+    if (opts.accessLog) {
+      const t0 = performance.now();
+      res.on("finish", () => console.log(`${req.method} ${path} ${res.statusCode} ${Math.round(performance.now() - t0)}ms`));
+    }
     try {
       if (path === "/health") return json(res, 200, { ok: true });
       if (path === "/favicon.ico") { res.writeHead(204); return res.end(); }
@@ -92,18 +139,21 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
         const body = await readJson(req);
         const server = createMcpServer(cfg, { fetchImpl: opts.fetchImpl, caller, source: "mcp-http", usage });
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
-        res.on("close", () => { transport.close(); server.close(); });
+        res.on("close", () => { transport.close().catch(() => {}); server.close().catch(() => {}); });
         await server.connect(transport);
         return await transport.handleRequest(req, res, body);
       }
 
       // ---- public pages / assets ----
-      if (path in PUBLIC_ASSETS) return file(res, ...PUBLIC_ASSETS[path]);
-      if (path === "/login") return session(req) ? redirect(res, "/dashboard/") : file(res, google ? "login-team.html" : "login.html", "text/html; charset=utf-8");
+      if (path in PUBLIC_ASSETS) return await file(res, ...PUBLIC_ASSETS[path]);
+      if (path === "/login") return session(req) ? redirect(res, "/dashboard/") : await file(res, google ? "login-team.html" : "login.html", "text/html; charset=utf-8");
 
-      if (google && req.method === "POST" && path !== "/mcp" && req.headers.origin !== origin) return json(res, 403, { error: "请求来源无效" });
+      if (req.method === "POST" && !sameOrigin(req)) return json(res, 403, { error: "请求来源无效" });
       if (google && path === "/auth/google/start" && req.method === "POST") {
-        for (const [key, value] of transactions) if (value.expires <= now()) transactions.delete(key);
+        if (transactions.size >= maxPendingLogins) {
+          for (const [key, value] of transactions) if (value.expires <= now()) transactions.delete(key);
+          if (transactions.size >= maxPendingLogins) return json(res, 429, { error: "登录请求过多，请稍后再试" });
+        }
         const { transaction, url: authUrl } = google.start(now());
         const id = randomBytes(32).toString("base64url");
         transactions.set(id, transaction);
@@ -117,9 +167,13 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
         const tx = id ? transactions.get(id) : undefined;
         if (id) transactions.delete(id);
         res.setHeader("Set-Cookie", "aimcp_login=; HttpOnly; Secure; SameSite=Lax; Path=/auth/google/callback; Max-Age=0");
-        if (!tx || tx.expires <= now() || url.searchParams.getAll("state").length !== 1 || url.searchParams.get("state") !== tx.state || url.searchParams.getAll("code").length !== 1 || !url.searchParams.get("code") || url.searchParams.has("error")) return json(res, 403, { error: "登录验证失败，请重新登录" });
+        const q = url.searchParams;
+        const callbackOk = tx && tx.expires > now() && !q.has("error")
+          && q.getAll("state").length === 1 && q.get("state") === tx.state
+          && q.getAll("code").length === 1 && !!q.get("code");
+        if (!callbackOk) return json(res, 403, { error: "登录验证失败，请重新登录" });
         try {
-          const identity = await google.finish(url.searchParams.get("code")!, tx);
+          const identity = await google.finish(q.get("code")!, tx!);
           const sid = randomBytes(32).toString("hex");
           sessions.set(sid, { email: identity.email, identity, expires: now() + SESSION_TTL_MS });
           res.setHeader("Set-Cookie", ["aimcp_login=; HttpOnly; Secure; SameSite=Lax; Path=/auth/google/callback; Max-Age=0", `${COOKIE}=${sid}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${SESSION_TTL_MS / 1000}`]);
@@ -144,12 +198,15 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
       // ---- everything below requires a session ----
       const s = session(req);
       if (path === "/dashboard") return redirect(res, "/dashboard/");
-      if (path === "/dashboard/") return s ? file(res, "dashboard.html", "text/html; charset=utf-8") : redirect(res, "/login");
+      if (path === "/dashboard/") return s ? await file(res, "dashboard.html", "text/html; charset=utf-8") : redirect(res, "/login");
       if (!path.startsWith("/api/")) return json(res, 404, { error: "Not Found" });
       if (!s) return json(res, 401, { error: "请先登录" });
       const ctx = makeContext(cfg, { fetchImpl: opts.fetchImpl, caller: s.email, source: "dashboard", usage });
 
-      if (path === "/api/chime/preflight" && req.method === "POST") return json(res, 200, preflightChime(await readJson(req, CHIME_JSON_LIMIT)));
+      if (path === "/api/chime/preflight" && req.method === "POST") {
+        const body = await readJson(req, CHIME_JSON_LIMIT);
+        try { return json(res, 200, preflightChime(body)); } catch (e) { throw new HttpError(400, (e as Error).message); }
+      }
 
       if (path === "/api/logout" && req.method === "POST") {
         const sid = parseCookies(req.headers.cookie)[COOKIE]; if (sid) sessions.delete(sid);
@@ -211,10 +268,18 @@ export function createWebApp(cfg: Config, opts: WebAppOptions): Server {
       }
       return json(res, 404, { error: "Not Found" });
     } catch (e) {
-      console.error("web error:", (e as Error).message);
-      if (!res.headersSent) json(res, 400, { error: (e as Error).message });
+      if (e instanceof HttpError) {
+        console.error("web error:", e.message);
+        if (!res.headersSent) json(res, e.status, { error: e.message });
+      } else {
+        console.error(`web error on ${req.method} ${path}:`, e);
+        if (!res.headersSent) json(res, 500, { error: "服务器内部错误" });
+        else res.destroy();
+      }
     }
   });
+  httpServer.on("close", () => clearInterval(sweep));
+  return httpServer;
 }
 
 function parseCookies(header?: string): Record<string, string> {
@@ -227,15 +292,18 @@ function json(res: ServerResponse, status: number, body: unknown) {
   res.end(JSON.stringify(body));
 }
 function redirect(res: ServerResponse, to: string) { res.writeHead(302, { Location: to }); res.end(); }
-async function file(res: ServerResponse, name: string, type: string) {
-  const body = await readFile(join(WEB_DIR, name));
-  res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff" });
+async function sendFile(res: ServerResponse, path: string, type: string) {
+  const body = await readFile(path);
+  res.writeHead(200, { "Content-Type": type, "Cache-Control": "no-cache", ...SECURITY_HEADERS });
   res.end(body);
 }
 async function readJson(req: IncomingMessage, maxBytes = 1_000_000): Promise<unknown> {
   const chunks: Buffer[] = []; let size = 0;
-  for await (const c of req) { size += (c as Buffer).length; if (size > maxBytes) throw new Error("请求体过大"); chunks.push(c as Buffer); }
+  for await (const c of req) { size += (c as Buffer).length; if (size > maxBytes) throw new HttpError(413, "请求体过大"); chunks.push(c as Buffer); }
   const raw = Buffer.concat(chunks).toString("utf8");
   if (!raw) return {};
-  try { return JSON.parse(raw); } catch { throw new Error("请求体不是合法 JSON"); }
+  // A cross-site HTML form can only send text/plain, urlencoded or multipart bodies; requiring JSON blocks those.
+  const type = (req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase();
+  if (type !== "application/json") throw new HttpError(415, "请求体必须是 application/json");
+  try { return JSON.parse(raw); } catch { throw new HttpError(400, "请求体不是合法 JSON"); }
 }

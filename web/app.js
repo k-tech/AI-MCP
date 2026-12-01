@@ -104,7 +104,7 @@
     $("clientRows").innerHTML = rows.length ? rows.map((r) => `<tr><td class="num mono">${esc(r.id)}</td><td>${esc(r.name)}</td>
       <td>${r.status ? `<span class="pill ${r.status === "normal" ? "ok" : "idle"}">${esc(r.status)}</span>` : ""}</td>
       <td>${esc(r.mmp_track_party ?? "")}</td><td>${r.for_test ? '<span class="pill warn">测试</span>' : ""}</td><td class="mono">${esc((r.created_at ?? "").slice(0, 10))}</td>
-      <td style="white-space:nowrap"><a href="#spend:${r.id}">Spend</a> · <a href="#reports:${r.id}">Campaign</a></td></tr>`).join("")
+      <td style="white-space:nowrap"><a href="#spend:${esc(encodeURIComponent(r.id ?? ""))}">Spend</a> · <a href="#reports:${esc(encodeURIComponent(r.id ?? ""))}">Campaign</a></td></tr>`).join("")
       : empty(7, `没有匹配“${lastQuery}”的客户`);
     return { shown: rows.length, hidden: lastClients.length - rows.length };
   }
@@ -150,15 +150,15 @@
       $("spNet").textContent = money(d.totals.net); $("spGross").textContent = money(d.totals.gross);
       $("spMargin").textContent = d.totals.gross ? pct((1 - d.totals.net / d.totals.gross) * 100) : "—";
       $("spCount").textContent = `${d.by_click_url.length} / ${new Set(d.rows.map((r) => r.date)).size}`;
-      $("spByUrl").innerHTML = d.by_click_url.length ? d.by_click_url.map((u) => `<tr><td class="mono">${u.click_url_id}</td><td>${esc(u.campaign_name)}</td>
-        <td class="num">${u.days}</td><td class="num">${money(u.net)}</td><td class="num">${money(u.gross)}</td><td class="num">${pct(u.margin_pct)}</td></tr>`).join("") : empty(6, "这段时间没有 spend");
-      $("spPeriods").innerHTML = rates.periods.length ? rates.periods.map((p) => `<tr><td class="mono">${p.click_url_id}</td><td class="mono">${p.from}</td><td class="mono">${p.to}</td>
-        <td class="num">${p.net_cpi}</td><td class="num">${p.gross_cpi}</td><td class="num">${p.margin ?? "N/A"}</td></tr>`).join("") : empty(6, "没有单价记录");
+      $("spByUrl").innerHTML = d.by_click_url.length ? d.by_click_url.map((u) => `<tr><td class="mono">${esc(u.click_url_id)}</td><td>${esc(u.campaign_name)}</td>
+        <td class="num">${esc(u.days)}</td><td class="num">${money(u.net)}</td><td class="num">${money(u.gross)}</td><td class="num">${pct(u.margin_pct)}</td></tr>`).join("") : empty(6, "这段时间没有 spend");
+      $("spPeriods").innerHTML = rates.periods.length ? rates.periods.map((p) => `<tr><td class="mono">${esc(p.click_url_id)}</td><td class="mono">${esc(p.from)}</td><td class="mono">${esc(p.to)}</td>
+        <td class="num">${esc(p.net_cpi)}</td><td class="num">${esc(p.gross_cpi)}</td><td class="num">${esc(p.margin ?? "N/A")}</td></tr>`).join("") : empty(6, "没有单价记录");
       const rateBy = new Map(rates.rows.map((r) => [`${r.click_url_id}|${r.date}`, r]));
       const daily = [...d.rows].sort((a, b) => b.date.localeCompare(a.date) || a.click_url_id - b.click_url_id);
       $("spDaily").innerHTML = daily.length ? daily.map((r) => { const rt = rateBy.get(`${r.click_url_id}|${r.date}`) || {};
-        return `<tr><td class="mono">${r.date}</td><td class="mono" title="${esc(r.campaign_name)}">${r.click_url_id}</td><td class="num">${money(r.feedmob_net_spend)}</td>
-          <td class="num">${money(r.feedmob_gross_spend)}</td><td class="num">${rt.net_cpi ?? "—"}</td><td class="num">${rt.gross_cpi ?? "—"}</td><td class="num">${rt.margin ?? "—"}</td></tr>`; }).join("") : empty(7, "没有明细");
+        return `<tr><td class="mono">${esc(r.date)}</td><td class="mono" title="${esc(r.campaign_name)}">${esc(r.click_url_id)}</td><td class="num">${money(r.feedmob_net_spend)}</td>
+          <td class="num">${money(r.feedmob_gross_spend)}</td><td class="num">${esc(rt.net_cpi ?? "—")}</td><td class="num">${esc(rt.gross_cpi ?? "—")}</td><td class="num">${esc(rt.margin ?? "—")}</td></tr>`; }).join("") : empty(7, "没有明细");
       $("spMeta").textContent = `${sp.summary} · ${sp.ms} ms`;
     } catch (e) { $("spMeta").textContent = e.message; toast("查询失败"); }
     finally { $("spGo").disabled = false; }
@@ -249,12 +249,12 @@
     try {
       const r = await mustTool("find_direct_spend", { click_url_id: id, spend_date: day });
       const f = r.data, pill = { ready: "ok", partial: "warn", not_found: "err", exists: "idle" }[f.status], label = { ready: "找到了", partial: "只找到一部分", not_found: "没找到", exists: "已有记录" }[f.status];
-      const side = (name, s) => `<tr><td>${name}</td><td class="num">${s.value ?? "—"}</td><td>${esc(s.how)}</td></tr>`;
+      const side = (name, s) => `<tr><td>${name}</td><td class="num">${esc(s.value ?? "—")}</td><td>${esc(s.how)}</td></tr>`;
       box.innerHTML = `<div class="confirm" style="border-color:var(--line);background:var(--sunk)">
         <p><span class="pill ${pill}">${label}</span> ${esc(f.advice)}</p>
         ${f.status === "exists" ? "" : `<div class="tbl-wrap"><table><thead><tr><th></th><th class="num">金额</th><th>怎么来的</th></tr></thead><tbody>${side("Gross", f.gross)}${side("Net", f.net)}</tbody></table></div>`}
         ${f.job ? `<p class="muted" style="font-size:12.5px">后台任务 ${esc(f.job.name)}：gross 来自“${esc(f.job.gross_source)}”，net 来自“${esc(f.job.net_source)}”</p>` : ""}
-        ${f.rate ? `<p class="muted" style="font-size:12.5px">当天单价：net CPI ${f.rate.net_cpi === -1 ? "动态" : f.rate.net_cpi} / gross CPI ${f.rate.gross_cpi === -1 ? "动态" : f.rate.gross_cpi} / margin ${f.rate.margin ?? "动态"}${f.rate.margin == null ? "" : "%"}，计费方式 ${esc(f.rate.client_paid_action || "")} / ${esc(f.rate.vendor_paid_action || "")}</p>` : ""}</div>`;
+        ${f.rate ? `<p class="muted" style="font-size:12.5px">当天单价：net CPI ${f.rate.net_cpi === -1 ? "动态" : esc(f.rate.net_cpi)} / gross CPI ${f.rate.gross_cpi === -1 ? "动态" : esc(f.rate.gross_cpi)} / margin ${esc(f.rate.margin ?? "动态")}${f.rate.margin == null ? "" : "%"}，计费方式 ${esc(f.rate.client_paid_action || "")} / ${esc(f.rate.vendor_paid_action || "")}</p>` : ""}</div>`;
       if (f.gross.value !== null && f.status !== "exists") get("gross_spend").value = f.gross.value;
       if (f.net.value !== null && f.status !== "exists") get("net_spend").value = f.net.value;
       if (f.proposal?.installs_count !== undefined) get("installs_count").value = f.proposal.installs_count;
@@ -379,7 +379,7 @@
       $("rpVendors").textContent = d.by_vendor.length; $("rpClients").textContent = d.clients.join("、") || "—";
       bars($("rpByDay"), d.by_day.map((x) => ({ label: x.key, value: x.gross })), money);
       bars($("rpByVendor"), d.by_vendor.map((x) => ({ label: x.key, value: x.gross })), money);
-      $("rpByCampaign").innerHTML = d.by_campaign.length ? d.by_campaign.map((c) => `<tr><td>${esc(c.key)}</td><td class="num">${c.rows}</td><td class="num">${money(c.gross)}</td></tr>`).join("") : empty(3, "没有数据");
+      $("rpByCampaign").innerHTML = d.by_campaign.length ? d.by_campaign.map((c) => `<tr><td>${esc(c.key)}</td><td class="num">${esc(c.rows)}</td><td class="num">${money(c.gross)}</td></tr>`).join("") : empty(3, "没有数据");
       toast(r.summary);
     } catch (err) { toast(err.message); }
     finally { $("rpGo").disabled = false; }
@@ -398,7 +398,7 @@
       $("ovRows").innerHTML = list.map((x) => { const [cls, label] = HEALTH[x.status];
         const miss = x.missing_days.length > 6 ? `${x.missing_days.slice(0, 6).map((d) => d.slice(5)).join("、")} 等 ${x.missing_days.length} 天` : x.missing_days.map((d) => d.slice(5)).join("、");
         return `<tr><td>${esc(x.admin_name || x.name)}${x.admin_name && x.admin_name !== x.name ? `<br><span class="muted mono" style="font-size:11.5px">${esc(x.name)}</span>` : ""}</td>
-          <td><span class="pill ${cls}">${label}</span></td><td class="num">${x.days_with_data}/${x.days_in_range}</td><td class="mono" style="white-space:nowrap">${esc(x.latest_spend_date || "—")}</td>
+          <td><span class="pill ${cls}">${label}</span></td><td class="num">${esc(x.days_with_data)}/${esc(x.days_in_range)}</td><td class="mono" style="white-space:nowrap">${esc(x.latest_spend_date || "—")}</td>
           <td class="mono" style="white-space:nowrap">${esc(x.last_upload ? localTime(x.last_upload) : "—")}</td><td>${esc(miss || "—")}</td>
           <td style="font-size:12.5px">${esc(x.vendors.join("、") || "—")}</td><td class="num">${x.rows ? money(x.total_gross) : "—"}</td>
           <td>${x.rows ? `<button type="button" data-open="${esc(x.name)}">对账</button>` : ""}</td></tr>`; }).join("");
@@ -444,9 +444,9 @@
   function renderCompareRows() {
     if (!cmpData) return;
     const rows = ($("cmpAll").checked || !cmpData.currency_info.currency) ? cmpData.rows : cmpData.rows.filter((x) => x.status !== "match");
-    $("cmpRows").innerHTML = rows.length ? rows.map((x) => `<tr><td class="mono">${x.date}</td><td class="mono" title="${esc(x.campaign_name)}">${x.click_url_id}</td><td>${esc(x.vendor_name)}</td>
+    $("cmpRows").innerHTML = rows.length ? rows.map((x) => `<tr><td class="mono">${esc(x.date)}</td><td class="mono" title="${esc(x.campaign_name)}">${esc(x.click_url_id)}</td><td>${esc(x.vendor_name)}</td>
       <td class="num">${money(x.report_gross)}</td><td class="num">${money(x.direct_gross)}</td><td class="num${x.diff > 0 && cmpData.currency_info.currency ? " neg" : ""}">${x.diff == null || !cmpData.currency_info.currency ? "—" : money(-x.diff)}</td>
-      <td>${x.report_rows} / ${x.direct_rows}</td><td><span class="pill ${CMP[x.status][0]}">${!cmpData.currency_info.currency && ["match", "diff"].includes(x.status) ? "币种待核实" : CMP[x.status][1]}</span></td></tr>`).join("") : empty(8, "没有差异");
+      <td>${esc(x.report_rows)} / ${esc(x.direct_rows)}</td><td><span class="pill ${CMP[x.status][0]}">${!cmpData.currency_info.currency && ["match", "diff"].includes(x.status) ? "币种待核实" : CMP[x.status][1]}</span></td></tr>`).join("") : empty(8, "没有差异");
   }
   async function runCompare() {
     const btn = $("rpCompare"); btn.disabled = true; $("cmpPanel").hidden = false; $("cmpMeta").textContent = "对账中…"; cmpData = null; $("cmpCounts").innerHTML = $("cmpByUrl").innerHTML = $("cmpRows").innerHTML = "";
@@ -457,11 +457,11 @@
       const r = await mustTool("compare_client_report_with_direct_spend", { report_name: $("rpName").value, start_date: $("rpStart").value, end_date: $("rpEnd").value, ...(parts.length ? { click_url_ids: parts.map(Number) } : {}) });
       cmpData = r.data; const d = r.data;
       if (!d.counts) { $("cmpCounts").innerHTML = ""; $("cmpByUrl").innerHTML = empty(8, r.summary); $("cmpRows").innerHTML = ""; $("cmpMeta").textContent = ""; return; }
-      $("cmpCounts").innerHTML = Object.entries(d.counts).filter(([k]) => d.currency_info.currency || !["match", "diff"].includes(k)).map(([k, n]) => `<span class="pill ${CMP[k][0]}">${CMP[k][1]} ${n}</span>`).join(" ")
+      $("cmpCounts").innerHTML = Object.entries(d.counts).filter(([k]) => d.currency_info.currency || !["match", "diff"].includes(k)).map(([k, n]) => `<span class="pill ${CMP[k][0]}">${CMP[k][1]} ${esc(n)}</span>`).join(" ")
         + (d.currency_info.currency ? ` <span class="muted" style="font-size:12.5px">日报 gross ${money(d.totals.report_gross)} · 后台 gross ${money(d.totals.direct_gross)} · 总差额（后台 − 日报）${d.totals.report_gross == null || d.totals.direct_gross == null ? "—" : money(d.totals.direct_gross - d.totals.report_gross)} · 日报缺记录部分 ${money(d.totals.missing_in_report_gross)} · 后台缺记录部分（后台 − 日报）${money(-d.rows.filter(x => x.status === "missing_in_direct").reduce((s, x) => s + x.report_gross, 0))} · 双方有记录的金额差（后台 − 日报）${money(d.rows.filter(x => x.status === "diff").reduce((s, x) => s - x.diff, 0))} · 容差内差额 ${money(d.rows.filter(x => x.status === "match").reduce((s, x) => s - x.diff, 0))} · 归属待确认部分 ${money(d.totals.outside_report_scope_gross)}</span>` : ' <span class="muted">币种未确认，隐藏差额和金额一致性判断。</span>');
       $("cmpByUrl").innerHTML = d.by_click_url.map((b) => { const diff = b.report_gross == null || b.direct_gross == null ? null : b.direct_gross - b.report_gross;
-        return `<tr><td class="mono">${b.click_url_id}${b.report_membership === "unconfirmed" ? ' <span class="pill warn">归属待确认</span>' : ""}</td><td>${esc(b.vendor_name)}</td><td>${esc(b.campaign_name)}</td><td class="num">${money(b.report_gross)}</td><td class="num">${money(b.direct_gross)}</td>
-          <td class="num${diff < 0 ? " neg" : ""}">${diff == null || !d.currency_info.currency ? "—" : money(diff)}</td><td class="num">${d.currency_info.currency ? `${b.diff_days} 天` : "—"}</td><td>${b.missing_in_report.length ? `<span class="pill err">${b.missing_in_report.length} 天</span> ${esc(b.missing_in_report.map((x) => x.slice(5)).join("、"))}` : "—"}</td></tr>`; }).join("");
+        return `<tr><td class="mono">${esc(b.click_url_id)}${b.report_membership === "unconfirmed" ? ' <span class="pill warn">归属待确认</span>' : ""}</td><td>${esc(b.vendor_name)}</td><td>${esc(b.campaign_name)}</td><td class="num">${money(b.report_gross)}</td><td class="num">${money(b.direct_gross)}</td>
+          <td class="num${diff < 0 ? " neg" : ""}">${diff == null || !d.currency_info.currency ? "—" : money(diff)}</td><td class="num">${d.currency_info.currency ? `${esc(b.diff_days)} 天` : "—"}</td><td>${b.missing_in_report.length ? `<span class="pill err">${b.missing_in_report.length} 天</span> ${esc(b.missing_in_report.map((x) => x.slice(5)).join("、"))}` : "—"}</td></tr>`; }).join("");
       renderCompareRows();
       $("cmpMeta").textContent = `${d.start_date} ~ ${d.end_date} · ${d.scope.warning} · ${d.currency_info.warning || `币种：${d.currency_info.currency || "未知"}`} · ${d.completeness_warning} · ${r.ms} ms`;
     } catch (e) { $("cmpMeta").textContent = e.message; toast("对账失败"); }
@@ -496,7 +496,7 @@
   function renderVendorChips(d) {
     const chips = (el, key, counts) => {
       el.innerHTML = `<button type="button" class="chip" data-v="" aria-pressed="true">全部${key === "status" ? "状态" : "类型"}</button>` +
-        Object.entries(counts).map(([k, n]) => `<button type="button" class="chip" data-v="${esc(k)}" aria-pressed="false">${esc(k)} <b>${n}</b></button>`).join("");
+        Object.entries(counts).map(([k, n]) => `<button type="button" class="chip" data-v="${esc(k)}" aria-pressed="false">${esc(k)} <b>${esc(n)}</b></button>`).join("");
       el.querySelectorAll(".chip").forEach((c) => c.addEventListener("click", () => {
         el.querySelectorAll(".chip").forEach((x) => x.setAttribute("aria-pressed", String(x === c)));
         vdFilter[key] = c.dataset.v; renderVendors();
@@ -509,7 +509,7 @@
     const rows = vendors.filter((v) => (!q || v.vendor_name.toLowerCase().includes(q)) && (!vdFilter.status || v.status === vdFilter.status) && (!vdFilter.type || v.vendor_type === vdFilter.type));
     $("vdMeta").textContent = `${rows.length} / ${vendors.length} 个渠道`;
     const cls = { running: "ok", paused: "idle", archived: "idle", onboarding: "warn" };
-    $("vdRows").innerHTML = rows.length ? rows.map((v) => `<tr><td class="num mono">${v.id}</td><td>${esc(v.vendor_name)}${v.for_test ? ' <span class="pill warn">测试</span>' : ""}</td>
+    $("vdRows").innerHTML = rows.length ? rows.map((v) => `<tr><td class="num mono">${esc(v.id)}</td><td>${esc(v.vendor_name)}${v.for_test ? ' <span class="pill warn">测试</span>' : ""}</td>
       <td><span class="pill ${cls[v.status] || "idle"}">${esc(v.status)}</span></td><td>${esc(v.vendor_type)}</td><td class="mono">${esc((v.created_at || "").slice(0, 10))}</td></tr>`).join("") : empty(5, "没有匹配的渠道");
   }
   $("vdQ").addEventListener("input", renderVendors);
@@ -521,8 +521,8 @@
     try {
       const r = await mustTool("get_campaigns", { client_id: Number(client), include_archived: $("cpArchived").checked });
       const d = r.data;
-      $("cpOs").innerHTML = Object.entries(d.by_os).map(([k, n]) => `<span class="chip">${esc(k)} <b>${n}</b></span>`).join("");
-      $("cpRows").innerHTML = d.rows.length ? d.rows.map((c) => `<tr><td class="num mono">${c.id}</td><td>${esc(c.name)}</td><td>${esc(c.os)}</td>
+      $("cpOs").innerHTML = Object.entries(d.by_os).map(([k, n]) => `<span class="chip">${esc(k)} <b>${esc(n)}</b></span>`).join("");
+      $("cpRows").innerHTML = d.rows.length ? d.rows.map((c) => `<tr><td class="num mono">${esc(c.id)}</td><td>${esc(c.name)}</td><td>${esc(c.os)}</td>
         <td><span class="pill ${c.status === "normal" ? "ok" : "idle"}">${esc(c.status)}</span></td><td>${c.agency ? "是" : ""}</td><td class="mono">${esc((c.created_at || "").slice(0, 10))}</td></tr>`).join("") : empty(6, "这个客户没有 campaign");
       $("cpMeta").textContent = `${r.summary} · ${r.ms} ms`;
     } catch (e) { $("cpRows").innerHTML = empty(6, e.message, true); $("cpMeta").textContent = "查询失败"; }
@@ -596,7 +596,7 @@
       const { tokens } = await api("/api/tokens");
       $("tkRows").innerHTML = tokens.length ? tokens.map((t) => `<tr><td>${esc(t.label)}</td><td class="mono">${esc(t.prefix)}…</td><td>${esc(localTime(t.created_at))}</td>
         <td>${esc(t.last_used_at ? localTime(t.last_used_at) : "从未")}</td><td>${t.revoked_at ? '<span class="pill idle">已吊销</span>' : '<span class="pill ok">有效</span>'}</td>
-        <td>${t.revoked_at ? "" : `<button type="button" data-revoke="${t.id}">吊销</button>`}</td></tr>`).join("") : empty(6, "还没有令牌");
+        <td>${t.revoked_at ? "" : `<button type="button" data-revoke="${esc(t.id)}">吊销</button>`}</td></tr>`).join("") : empty(6, "还没有令牌");
       $("tkRows").querySelectorAll("[data-revoke]").forEach((b) => b.addEventListener("click", async () => {
         if (b.dataset.armed !== "1") { b.dataset.armed = "1"; b.textContent = "确认吊销？"; return; }
         try { await api("/api/tokens/revoke", { method: "POST", body: JSON.stringify({ id: Number(b.dataset.revoke) }) }); toast("已吊销"); loadTokens(); }

@@ -10,6 +10,8 @@ export class ApiError extends Error {
   }
 }
 
+const MAX_DETAIL = 500;
+
 const STATUS_TEXT: Record<number, string> = {
   400: "Bad Request",
   401: "Unauthorized (invalid API key or token)",
@@ -66,7 +68,9 @@ export class ApiClient {
     try { data = text ? JSON.parse(text) : null; } catch { /* keep raw text */ }
 
     if (!res.ok) {
-      const detail = typeof data === "string" ? data : JSON.stringify(data);
+      const full = typeof data === "string" ? data : JSON.stringify(data);
+      // Upstream error pages can be large HTML documents; keep enough to diagnose without flooding callers and the usage log.
+      const detail = full && full.length > MAX_DETAIL ? `${full.slice(0, MAX_DETAIL)}…（已截断，共 ${full.length} 字符）` : full;
       if (isYouAppiReport && res.status === 429) {
         const retryAfter = res.headers.get("retry-after");
         const advice = retryAfter && (/^\d+$/.test(retryAfter) || Number.isFinite(Date.parse(retryAfter)))
