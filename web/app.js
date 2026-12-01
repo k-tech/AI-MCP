@@ -388,7 +388,7 @@
 
   /* ---- client report overview + reconciliation ---- */
   $("ovStart").value = daysAgo(14); $("ovEnd").value = daysAgo(1);
-  const HEALTH = { ok: ["ok", "完整"], gaps: ["warn", "有缺天"], empty: ["idle", "无数据"] };
+  const HEALTH = { ok: ["ok", "完整"], gaps: ["warn", "有缺天"], empty: ["idle", "无数据"], error: ["err", "读取失败"] };
   async function loadReportHealth() {
     $("ovGo").disabled = true; $("ovMeta").textContent = "统计中…（逐个查询全部报表）";
     try {
@@ -396,10 +396,10 @@
       const list = r.data.reports, c = (st) => list.filter((x) => x.status === st).length;
       $("ovTiles").hidden = $("ovPanel").hidden = false;
       $("ovCount").textContent = list.length; $("ovOk").textContent = c("ok"); $("ovGaps").textContent = c("gaps"); $("ovEmpty").textContent = c("empty");
-      $("ovRows").innerHTML = list.map((x) => { const [cls, label] = HEALTH[x.status];
-        const miss = x.missing_days.length > 6 ? `${x.missing_days.slice(0, 6).map((d) => d.slice(5)).join("、")} 等 ${x.missing_days.length} 天` : x.missing_days.map((d) => d.slice(5)).join("、");
+      $("ovRows").innerHTML = list.map((x) => { const [cls, label] = HEALTH[x.status] || ["err", x.status];
+        const miss = x.status === "error" ? x.error : x.missing_days.length > 6 ? `${x.missing_days.slice(0, 6).map((d) => d.slice(5)).join("、")} 等 ${x.missing_days.length} 天` : x.missing_days.map((d) => d.slice(5)).join("、");
         return `<tr><td>${esc(x.admin_name || x.name)}${x.admin_name && x.admin_name !== x.name ? `<br><span class="muted mono" style="font-size:11.5px">${esc(x.name)}</span>` : ""}</td>
-          <td><span class="pill ${cls}">${label}</span></td><td class="num">${esc(x.days_with_data)}/${esc(x.days_in_range)}</td><td class="mono" style="white-space:nowrap">${esc(x.latest_spend_date || "—")}</td>
+          <td><span class="pill ${cls}">${esc(label)}</span></td><td class="num">${esc(x.days_with_data)}/${esc(x.days_in_range)}</td><td class="mono" style="white-space:nowrap">${esc(x.latest_spend_date || "—")}</td>
           <td class="mono" style="white-space:nowrap">${esc(x.last_upload ? localTime(x.last_upload) : "—")}</td><td>${esc(miss || "—")}</td>
           <td style="font-size:12.5px">${esc(x.vendors.join("、") || "—")}</td><td class="num">${x.rows ? money(x.total_gross) : "—"}</td>
           <td>${x.rows ? `<button type="button" data-open="${esc(x.name)}">对账</button>` : ""}</td></tr>`; }).join("");

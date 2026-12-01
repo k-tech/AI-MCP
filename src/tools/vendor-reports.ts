@@ -1,11 +1,11 @@
 // Partner report schemas follow the feedmob_admin a07e89f source review.
 import { z } from "zod";
-import { completeRows, validateRows, currencyInfo, completenessWarning } from "./report-safety.js";
+import { completeRows, currencyInfo, completenessWarning, parseAmount, isClickUrlId } from "./report-safety.js";
 import { aggregateRemerge } from "./remerge-safety.js";
 import { defineTool, type ToolContext } from "./registry.js";
-import { date, assertRange, round2 } from "./schemas.js";
+import { date, assertRange, round2, withinTolerance, tolerance } from "./schemas.js";
+import { scopedDirectSpends } from "./direct-spend.js";
 import { daysBetween } from "./report-overview.js";
-import type { SpendRow } from "./spend.js";
 
 const partners = ["samsung", "youappi", "kayzen", "beeswax", "jampp", "remerge", "pubmatic", "inmobi", "smadex", "liftoff"] as const;
 type Partner = typeof partners[number];
@@ -42,10 +42,6 @@ function reportDate(value: unknown): string | null {
   if (+match[1] > 23 || +match[2] > 59 || +match[3] > 59 || !Number.isFinite(Date.parse(s.replace(" UTC", "Z").replace(" ", "T")))) return null;
   return day;
 }
-function numberAmount(value: unknown): number | null {
-  if (typeof value !== "number" && (typeof value !== "string" || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(value.trim()))) return null;
-  const n = Number(value); return Number.isFinite(n) ? n : null;
-}
 async function fetchReport(a: Args, ctx: ToolContext): Promise<VendorRow[]> {
   assertRange(a.start_date, a.end_date, 62);
   const clientPartners: Partner[] = ["jampp", "remerge", "pubmatic"];
@@ -72,16 +68,16 @@ async function fetchReport(a: Args, ctx: ToolContext): Promise<VendorRow[]> {
   for (const row of rows) {
     if (!row || !reportDate(row.date)) invalid.invalid_date++;
     const id = row?.click_url_id;
-    if (id === undefined || (id !== null && (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0))) invalid.invalid_id++;
-    if (!row || numberAmount(row.partner_net_spend) === null) invalid.invalid_amount++;
+    if (id === undefined || (id !== null && !isClickUrlId(id))) invalid.invalid_id++;
+    if (!row || parseAmount(row.partner_net_spend) === null) invalid.invalid_amount++;
   }
   if (Object.values(invalid).some(Boolean)) throw new Error(`vendor report 异常行计数 ${JSON.stringify(invalid)}；停止统计，请检查原始数据`);
   return rows.map((item, index): VendorRow => {
     if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error(`报表第 ${index + 1} 行不是对象`);
-    const row = item as Record<string, unknown>, day = reportDate(row.date), net = numberAmount(row.partner_net_spend), id = row.click_url_id;
+    const row = item as Record<string, unknown>, day = reportDate(row.date), net = parseAmount(row.partner_net_spend), id = row.click_url_id;
     if (!day) throw new Error(`报表第 ${index + 1} 行 date 无效`);
     if (net === null) throw new Error(`报表第 ${index + 1} 行 partner_net_spend 无效`);
-    if (id === undefined || (id !== null && (!/^\d+$/.test(String(id)) || !Number.isSafeInteger(Number(id)) || Number(id) <= 0))) throw new Error(`报表第 ${index + 1} 行 click_url_id 无效`);
+    if (id === undefined || (id !== null && !isClickUrlId(id))) throw new Error(`报表第 ${index + 1} 行 click_url_id 无效`);
     if (a.partner === "beeswax" && row.matched !== undefined && typeof row.matched !== "boolean") throw new Error(`报表第 ${index + 1} 行 matched 无效`);
     const campaign: Record<string, string | number> = {};
     for (const key of campaignFields[a.partner]) if (typeof row[key] === "string" || typeof row[key] === "number") campaign[key] = row[key] as string | number;
@@ -110,7 +106,7 @@ export const getVendorReportOverview = defineTool({
 export const compareVendorReport = defineTool({
   name: "compare_vendor_report_with_direct_spend", title: "渠道报表对账", stage: 3, write: false,
   description: "Compare partner net with direct net per day and click URL. Report-mapped URLs are included automatically; optionally add click_url_ids to detect missing report rows for those URLs. Unmapped rows are shown separately. Missing report rows outside this scope cannot be detected.",
-  schema: { ...schema, click_url_ids: z.array(z.coerce.number().int().positive()).max(500).optional(), tolerance: z.number().finite().nonnegative().optional() },
+  schema: { ...schema, click_url_ids: z.array(z.coerce.number().int().positive().safe()).max(500).optional(), tolerance },
   async run(args, ctx) {
     const report = await fetchReport(args, ctx), rep = new Map<string, number>();
     const ids = [...new Set([...report.filter((r) => r.matched).map((r) => r.click_url_id!), ...(args.click_url_ids ?? [])])];
@@ -118,25 +114,17 @@ export const compareVendorReport = defineTool({
     const scope = new Set(ids);
     for (const r of report) if (r.matched) { const k = `${r.click_url_id}|${r.date}`; rep.set(k, (rep.get(k) ?? 0) + r.net); }
     const direct = new Map<string, number>();
-    const directRows: SpendRow[] = [];
-    for (let i = 0; i < ids.length; i += 50) {
-      const batch = ids.slice(i, i + 50), batchScope = new Set(batch);
-      const response: unknown = await ctx.api.get("/ai/api/direct_spends", { start_date: args.start_date, end_date: args.end_date, "click_url_ids[]": batch });
-      const values = completeRows<SpendRow>(response, "direct spend");
-      validateRows(values, "direct spend", "date", ["feedmob_net_spend"]);
-      directRows.push(...values);
-      for (const d of values as SpendRow[]) {
-        if (!batchScope.has(Number(d.click_url_id)) || d.date < args.start_date || d.date > args.end_date) continue;
-        const net = numberAmount(d.feedmob_net_spend); if (net === null) throw new Error("direct spend 的 net 金额无效");
-        const k = `${d.click_url_id}|${d.date}`; direct.set(k, (direct.get(k) ?? 0) + net);
-      }
+    // Only in-scope direct rows count, including for the currency check (an ignored row must not fail the comparison).
+    const { rows: directRows } = await scopedDirectSpends(ctx, ids, args.start_date, args.end_date, ["feedmob_net_spend"]);
+    for (const d of directRows) {
+      const k = `${Number(d.click_url_id)}|${d.date}`; direct.set(k, (direct.get(k) ?? 0) + parseAmount(d.feedmob_net_spend)!);
     }
     const currency_info = currencyInfo([...report, ...directRows]);
     const rows: Array<{date: string; click_url_id: number; report_net: number | null; direct_net: number | null; diff: number | null; status: string}> = [];
     for (const day of daysBetween(args.start_date, args.end_date)) for (const id of ids) {
       const k = `${id}|${day}`, r = rep.get(k), d = direct.get(k); if (r === undefined && d === undefined) continue;
-      const delta = r === undefined || d === undefined ? null : r - d;
-      rows.push({ date: day, click_url_id: id, report_net: r === undefined ? null : round2(r), direct_net: d === undefined ? null : round2(d), diff: delta === null ? null : round2(delta), status: r === undefined ? "missing_in_report" : d === undefined ? "missing_in_direct" : Math.abs(delta!) <= (args.tolerance ?? 0.01) + 1e-9 ? "match" : "diff" });
+      const status = r === undefined ? "missing_in_report" : d === undefined ? "missing_in_direct" : withinTolerance(r, d, args.tolerance) ? "match" : "diff";
+      rows.push({ date: day, click_url_id: id, report_net: r === undefined ? null : round2(r), direct_net: d === undefined ? null : round2(d), diff: r === undefined || d === undefined ? null : round2(r - d), status });
     }
     const counts = Object.fromEntries(["match", "diff", "missing_in_report", "missing_in_direct"].map((s) => [s, rows.filter((r) => r.status === s).length]));
     const data = overview(report, args);

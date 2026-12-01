@@ -18,10 +18,18 @@ export function assertRange(start: string, end: string, maxDays = 366) {
   if (days < 0) throw new Error("结束日期不能早于开始日期");
   if (days > maxDays) throw new Error(`日期范围不能超过 ${maxDays} 天`);
 }
-export const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Integer cents, rounding half away from zero on the decimal value (1.005 → 101, not 100 as with naive float maths). */
 export const toCents = (n: number) => Math.sign(n) * Math.round(Number((Math.abs(n) * 100).toPrecision(15)));
+/** Round to cents, half away from zero (round2(1.005) = 1.01). */
+export const round2 = (n: number) => toCents(n) / 100;
+/**
+ * Two amounts match when their exact difference is at most `tolerance` (0.011 apart is a diff at 0.01).
+ * The epsilon only absorbs binary float noise such as 12.01 − 12 = 0.009999999999999787.
+ */
+export const withinTolerance = (a: number, b: number, tolerance = 0.01) => Math.abs(a - b) <= tolerance + 1e-9;
+/** Tolerance input shared by the reconciliation tools. */
+export const tolerance = z.number().finite().nonnegative().optional().describe("Differences up to this amount count as a match (default 0.01)");
 
 const isoDay = (t: number) => new Date(t).toISOString().slice(0, 10);
 /** Calendar date "today" in an IANA timezone (default REPORT_TIME_ZONE, else Asia/Shanghai). */

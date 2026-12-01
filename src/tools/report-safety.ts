@@ -11,12 +11,20 @@ export function completeRows<T>(value: unknown, source: string): T[] {
   return rows as T[];
 }
 export const completenessWarning = "上游裸数组或未识别的分页元数据无法证明结果完整，请核实上游。";
-export function validAmount(v: unknown): boolean { return (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim()) && Number.isFinite(Number(v))); }
+/** A finite number, or a plain decimal string ("12.50", "-3"); anything else is null. */
+export function parseAmount(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v !== "string" || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(v.trim())) return null;
+  const n = Number(v); return Number.isFinite(n) ? n : null;
+}
+export function validAmount(v: unknown): boolean { return parseAmount(v) !== null; }
+/** A positive safe-integer click URL ID, as a number or digit string. */
+export function isClickUrlId(v: unknown): boolean { return /^\d+$/.test(String(v)) && Number.isSafeInteger(Number(v)) && Number(v) > 0; }
 export function validateRows(rows: any[], source: string, dayField: string, amountFields: string[]) {
   const counts = { invalid_date: 0, invalid_id: 0, invalid_amount: 0 };
   for (const r of rows) {
     if (!r || typeof r !== "object" || !z.string().date().safeParse(r[dayField]).success) counts.invalid_date++;
-    if (!r || !/^\d+$/.test(String(r.click_url_id)) || !Number.isSafeInteger(Number(r.click_url_id)) || Number(r.click_url_id) <= 0) counts.invalid_id++;
+    if (!r || !isClickUrlId(r.click_url_id)) counts.invalid_id++;
     if (!r || amountFields.some(f => !validAmount(r[f]))) counts.invalid_amount++;
   }
   if (Object.values(counts).some(Boolean)) throw new Error(`${source} 异常行计数 ${JSON.stringify(counts)}；停止统计，请检查原始数据`);

@@ -4,17 +4,16 @@ import { z } from "zod";
 import { defineTool, type ToolContext } from "./registry.js";
 import { rowsOf } from "../http.js";
 import { completeRows, validateRows, currencyInfo, completenessWarning } from "./report-safety.js";
-import { date, assertRange, round2 } from "./schemas.js";
+import { date, assertRange, round2, businessToday, withinTolerance, tolerance as toleranceSchema } from "./schemas.js";
+import { scopedDirectSpends } from "./direct-spend.js";
+import { mapLimit } from "./concurrency.js";
 import { adminName, type ReportSpendRow } from "./reports.js";
 import type { SpendRow } from "./spend.js";
 
 const DAY = 86_400_000;
 const iso = (t: number) => new Date(t).toISOString().slice(0, 10);
 export const daysBetween = (start: string, end: string) => { const out: string[] = []; for (let t = Date.parse(start); t <= Date.parse(end); t += DAY) out.push(iso(t)); return out; };
-export const yesterday = (now = Date.now(), timeZone = process.env.REPORT_TIME_ZONE || "Asia/Shanghai") => {
-  const day = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-  return iso(Date.parse(day) - DAY);
-};
+export const yesterday = (now = Date.now(), timeZone = process.env.REPORT_TIME_ZONE || "Asia/Shanghai") => iso(Date.parse(businessToday(now, timeZone)) - DAY);
 const defaultRange = (start?: string, end?: string) => { const e = end ?? yesterday(); return { start: start ?? iso(Date.parse(e) - 13 * DAY), end: e }; };
 
 async function reportRows(ctx: ToolContext, name: string, start: string, end: string) {
@@ -25,7 +24,9 @@ async function reportRows(ctx: ToolContext, name: string, start: string, end: st
 }
 
 export interface ReportHealth {
-  name: string; admin_name: string | null; status: "ok" | "gaps" | "empty";
+  name: string; admin_name: string | null; status: "ok" | "gaps" | "empty" | "error";
+  /** Set when status is "error": this report could not be read; the others are still listed. */
+  error?: string;
   currency_info: ReturnType<typeof currencyInfo>; completeness_warning: string;
   days_with_data: number; days_in_range: number; missing_days: string[];
   latest_spend_date: string | null; last_upload: string | null;
@@ -59,12 +60,17 @@ export const getClientReportOverview = defineTool({
     const { start, end } = defaultRange(start_date, end_date);
     assertRange(start, end, 62);
     const names = report_names?.length ? report_names : rowsOf<string>(await ctx.api.get("/ai/api/client_report_spends/report_names"));
-    const reports: ReportHealth[] = [];
-    for (const n of names) reports.push(await reportHealth(ctx, n, start, end));   // sequential: some reports are large
-    const order = { gaps: 0, empty: 1, ok: 2 };
+    // A few at a time (some reports are large); one unreadable report must not hide the health of all the others.
+    const reports = await mapLimit(names, 3, (n) => reportHealth(ctx, n, start, end).catch((e): ReportHealth => ({
+      name: n, admin_name: adminName(n).admin_name, status: "error", error: (e as Error).message || "未知错误",
+      currency_info: currencyInfo([]), completeness_warning: completenessWarning, days_with_data: 0, days_in_range: daysBetween(start, end).length,
+      missing_days: [], latest_spend_date: null, last_upload: null, vendors: [], click_urls: [], total_gross: 0, rows: 0,
+    })));
+    const order = { error: 0, gaps: 1, empty: 2, ok: 3 };
     reports.sort((a, b) => order[a.status] - order[b.status] || a.name.localeCompare(b.name));
     const c = (s: string) => reports.filter((r) => r.status === s).length;
-    return { summary: `${start} ~ ${end}：${reports.length} 份客户报表，完整 ${c("ok")} 份，有缺天 ${c("gaps")} 份，无数据 ${c("empty")} 份`, data: { start_date: start, end_date: end, reports } };
+    const errors = c("error") ? `，读取失败 ${c("error")} 份` : "";
+    return { summary: `${start} ~ ${end}：${reports.length} 份客户报表，完整 ${c("ok")} 份，有缺天 ${c("gaps")} 份，无数据 ${c("empty")} 份${errors}`, data: { start_date: start, end_date: end, reports } };
   },
 });
 
@@ -77,7 +83,7 @@ export const compareClientReport = defineTool({
   schema: {
     report_name: z.string().trim().min(1).describe("Report API name from get_client_report_spend_report_names"),
     start_date: date("开始日期").optional(), end_date: date("结束日期").optional(),
-    tolerance: z.number().nonnegative().optional().describe("Differences up to this amount count as a match (default 0.01)"),
+    tolerance: toleranceSchema,
     click_url_ids: z.array(z.coerce.number().int().positive().safe()).max(500).optional().describe("Explicit additional Click URL IDs to compare; inclusion in the named report must be confirmed separately"),
   },
   async run({ report_name, start_date, end_date, tolerance = 0.01, click_url_ids = [] }, ctx) {
@@ -94,17 +100,7 @@ export const compareClientReport = defineTool({
     const scope = { kind: "partial", report_history_start: lookback, report_seen_click_url_ids: [...reportIds], explicit_click_url_ids: explicitIds, outside_report_history_click_url_ids: [...outside], warning: "仅比较报表当期及前30天出现的 URL 和明确指定的 URL；不代表全部客户或渠道。历史未见的 URL 是否属于报表须另行确认。" };
     if (!ids.length) return { summary: `${report_name}：${lookback} ~ ${end} 没有任何数据，无法对账；${scope.warning}`, data: { report_name, start_date: start, end_date: end, scope, currency_info: currencyInfo([]), completeness_warning: completenessWarning, reconciliation_verified: false, rows: [] } };
 
-    const scopedDirect: Array<SpendRow & { vendor_name?: string }> = [];
-    let ignored_out_of_scope_rows = 0;
-    for (let i = 0; i < ids.length; i += 50) {
-      const batch = ids.slice(i, i + 50), batchIds = new Set(batch);
-      const direct = completeRows<SpendRow & { vendor_name?: string }>(await ctx.api.get("/ai/api/direct_spends", { start_date: start, end_date: end, "click_url_ids[]": batch }), "direct spend");
-      validateRows(direct, "direct spend", "date", ["feedmob_gross_spend", "feedmob_net_spend"]);
-      for (const row of direct) {
-        if (!batchIds.has(Number(row.click_url_id)) || row.date < start || row.date > end) ignored_out_of_scope_rows++;
-        else scopedDirect.push(row);
-      }
-    }
+    const { rows: scopedDirect, ignored: ignored_out_of_scope_rows } = await scopedDirectSpends<SpendRow & { vendor_name?: string }>(ctx, ids, start, end, ["feedmob_gross_spend", "feedmob_net_spend"]);
     const currency_info = currencyInfo([...all, ...scopedDirect]);
     const repCounts = new Map<string, number>(), directCounts = new Map<string, number>();
     const rep = new Map<string, number>(), meta = new Map<number, { campaign_name: string; vendor_name: string }>();
@@ -122,7 +118,7 @@ export const compareClientReport = defineTool({
       const base = { click_url_id: id, campaign_name: m.campaign_name, vendor_name: m.vendor_name, date: day, report_rows: repCounts.get(k) ?? 0, direct_rows: directCounts.get(k) ?? 0 };
       if (rg === undefined) rows.push({ ...base, report_gross: null, direct_gross: round2(dg!), direct_net: round2(Number(d!.feedmob_net_spend) || 0), diff: null, status: outside.has(id) ? "outside_report_scope" : "missing_in_report" });
       else if (dg === undefined) rows.push({ ...base, report_gross: round2(rg), direct_gross: null, direct_net: null, diff: null, status: "missing_in_direct" });
-      else { const diff = round2(rg - dg); rows.push({ ...base, report_gross: round2(rg), direct_gross: round2(dg), direct_net: round2(Number(d!.feedmob_net_spend) || 0), diff, status: Math.abs(diff) <= tolerance ? "match" : "diff" }); }
+      else rows.push({ ...base, report_gross: round2(rg), direct_gross: round2(dg), direct_net: round2(Number(d!.feedmob_net_spend) || 0), diff: round2(rg - dg), status: withinTolerance(rg, dg, tolerance) ? "match" : "diff" });
     }
     rows.sort((a, b) => a.date.localeCompare(b.date) || a.click_url_id - b.click_url_id);
 
