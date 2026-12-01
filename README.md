@@ -46,6 +46,8 @@ docs/          per-stage notes
 
 Needs Node.js 22+ (uses `node:sqlite`).
 
+YouAppi report reads have a 90-second request timeout because the upstream can be slow; other API requests retain the 30-second timeout. A timeout does not prove the upstream stopped processing. HTTP 429 is reported with `Retry-After` when provided, and neither timeouts nor rate limits are automatically retried. These changes cannot remove the upstream provider's rate limits; clients and proxies may have their own shorter deadlines.
+
 ## Report workflow and delivery status
 
 For production reads and Staging writes, configure `FEEDMOB_READ_API_BASE` / `FEEDMOB_READ_KEY` / `FEEDMOB_READ_SECRET` for the production read-only connection and `FEEDMOB_API_BASE` / `FEEDMOB_KEY` / `FEEDMOB_SECRET` for Staging. Read overrides otherwise fall back individually to the write environment; verify all three explicitly. `ENABLE_WRITE=true` enables writes to the configured write environment, not automatically to Staging.

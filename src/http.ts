@@ -32,6 +32,16 @@ export class ApiClient {
       else url.searchParams.set(k, String(v));
     }
 
+    // YouAppi's gateway can take longer to prepare reports. Do not retry a timeout:
+    // the upstream request may still be running and another call can trigger rate limits.
+    const isYouAppiReport = method === "GET" && (path === "/ai/api/youappi_reports" || path === "/ai/api/youappi_reports/geo");
+    const timeoutMs = isYouAppiReport ? 90_000 : 30_000;
+    const handleTimeout = (error: unknown): never => {
+      if (isYouAppiReport && error instanceof Error && error.name === "TimeoutError") {
+        throw new Error(`YouAppi 报表请求等待 ${timeoutMs / 1000} 秒后超时；上游可能仍在处理，请稍后再试，避免立即重复请求。`);
+      }
+      throw error;
+    };
     const res = await this.fetchImpl(url, {
       method,
       headers: {
@@ -41,9 +51,9 @@ export class ApiClient {
         "FEEDMOB-TOKEN": generateToken(this.cfg.key, this.cfg.secret),
       },
       body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
       redirect: "manual", // never follow: API calls must not be silently bounced to a login page
-    });
+    }).catch(handleTimeout);
 
     if (res.status >= 300 && res.status < 400) {
       const to = res.headers.get("location") ?? "";
@@ -51,12 +61,18 @@ export class ApiClient {
       throw new ApiError(res.status, `FeedMob API 把请求重定向了${sso}：${method} ${path} → ${to.slice(0, 120)}。没有收到成功响应。常见原因：这个环境上没有该接口（路由未部署）、找不到记录、或该 key 没有权限。请到后台核对这条数据是否已被修改。`);
     }
 
-    const text = await res.text();
+    const text = await res.text().catch(handleTimeout);
     let data: unknown = text;
     try { data = text ? JSON.parse(text) : null; } catch { /* keep raw text */ }
 
     if (!res.ok) {
       const detail = typeof data === "string" ? data : JSON.stringify(data);
+      if (isYouAppiReport && res.status === 429) {
+        const retryAfter = res.headers.get("retry-after");
+        const advice = retryAfter && (/^\d+$/.test(retryAfter) || Number.isFinite(Date.parse(retryAfter)))
+          ? `上游 Retry-After：${retryAfter}。` : "请稍后再试，避免连续请求。";
+        throw new ApiError(429, `YouAppi 报表上游限流（HTTP 429）。${advice}${detail && detail !== "null" ? ` ${detail}` : ""}`, data);
+      }
       throw new ApiError(res.status, `FeedMob API request failed: ${STATUS_TEXT[res.status] ?? res.status}${detail && detail !== "null" ? ` - ${detail}` : ""}`, data);
     }
     // Some endpoints report failures in a 200 body.
