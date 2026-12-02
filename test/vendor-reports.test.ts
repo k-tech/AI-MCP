@@ -58,7 +58,15 @@ test("vendor tools are registered read-only", () =>
 test("all ten partner schemas extract native date, amount, URL and campaign identifier", async () => {
   for (const [partner, path, field, extra] of cases) {
     const w = setup(
-      [{ date: "2026-11-01T23:30:00-08:00", partner_net_spend: "12.50", click_url_id: null, [field]: "campaign-X" }],
+      [
+        {
+          date: "2026-11-01T23:30:00-08:00",
+          partner_net_spend: "12.50",
+          reward_rate: 1,
+          click_url_id: null,
+          [field]: "campaign-X",
+        },
+      ],
       [],
       path,
     );
@@ -89,6 +97,7 @@ test("Remerge repeated campaign-day is summed once for totals and comparison", a
   const rows = [92.25, 92.09].map((partner_net_spend) => ({
     date: "2026-11-01",
     remerge_campaign_name: "A",
+    reward_rate: 0.9,
     partner_net_spend,
     click_url_id: 23972,
   }));
@@ -96,7 +105,7 @@ test("Remerge repeated campaign-day is summed once for totals and comparison", a
     const w = setup(rows, [], "/ai/api/remerge_reports");
     const r = await invokeTool(tool, { ...base, partner: "remerge", client_id: 189 }, w.ctx);
     assert.equal(r.ok, true, r.summary);
-    assert.equal((r.data as any).total_net, 184.34);
+    assert.equal((r.data as any).total_net, 165.91); // (92.25 + 92.09) × 0.9 = 165.906
     assert.equal((r.data as any).rows.length ?? (r.data as any).rows, 1);
   }
 });

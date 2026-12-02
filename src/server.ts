@@ -54,7 +54,7 @@ Entering a direct spend when the user did NOT give amounts — do not ask first,
 1. find_direct_spend(click_url_id, spend_date). If status is ready, show the amounts and how each was computed, then create after the user agrees (create_direct_spend_from_sources with confirm: true plus the previewed expected_net_spend / expected_gross_spend). If status is source_error, a source could not be read: do not write; retry later or ask the user.
 2. If partial / not_found: get_direct_spend_job_stats(click_url_id) tells where gross and net come from, and get_click_url_histories gives that day's net/gross CPI, margin and paid actions.
    - MMP source (AppsFlyer, Kochava, Singular, Adjust, conversion records): gross = count of client_paid_action × gross CPI; net = count of vendor_paid_action × net CPI.
-   - Partner report (Samsung, YouAppi, Kayzen, Jampp, Remerge, Pubmatic, Beeswax, InMobi, Smadex, Liftoff): net = partner net spend for that click URL/day.
+   - Partner report (Samsung, YouAppi, Kayzen, Jampp, Remerge, Pubmatic, Beeswax, InMobi, Smadex, Liftoff): net = partner net spend for that click URL/day. Remerge tools already apply reward_rate (partner_net_spend = spend_before_reward_rate × reward_rate); do not multiply again.
    - vendor_managed with a margin: gross = net ÷ (1 − margin/100); "Calculated from net" means the same.
    - A source Tally has no tool for (Google Sheet, partner email, an API not listed): say so and name the job owner (pa_users); do not guess.
 3. If the user supplies report CSV, use preview_supplied_spend_report with explicitly identified columns. Review source, currency, rows and amounts. Target ledger currency is unverified: do not generate create arguments or write from these amounts.

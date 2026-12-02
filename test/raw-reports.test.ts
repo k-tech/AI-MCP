@@ -107,9 +107,9 @@ test("large results are truncated with a note", async () => {
 
 test("Remerge rows sum by day and campaign, with country for geo", async () => {
   const rows = [
-    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", partner_net_spend: 92.25 },
-    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", partner_net_spend: 92.09 },
-    { date: "2026-11-26", remerge_campaign_name: "B", country_code: "PK", partner_net_spend: 0 },
+    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", reward_rate: 1, partner_net_spend: 92.25 },
+    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", reward_rate: 1, partner_net_spend: 92.09 },
+    { date: "2026-11-26", remerge_campaign_name: "B", country_code: "PK", reward_rate: 1, partner_net_spend: 0 },
   ];
   for (const [name, path] of [
     ["get_remerge_reports", "/ai/api/remerge_reports"],
@@ -128,12 +128,35 @@ test("Remerge rows sum by day and campaign, with country for geo", async () => {
   }
 });
 
+test("Remerge net applies reward_rate to the summed spend (Binance 2026-11-29)", async () => {
+  // Real upstream shape: one campaign split over several rows, reward_rate 0.9.
+  const row = (partner_net_spend: number) => ({
+    click_url_id: 24178,
+    date: "2026-11-29",
+    remerge_campaign_name: "TH_APAC_Remerge_Android_Retargeting-Activation_ROAS_Evergreen_20260918",
+    reward_rate: 0.9,
+    partner_net_spend,
+  });
+  const { r } = await call(
+    "get_remerge_reports",
+    { client_id: 189, start_date: "2026-11-29", end_date: "2026-11-29" },
+    { "GET /ai/api/remerge_reports": () => [200, { status: 200, data: [row(118.53), row(69.14)] }] },
+  );
+  assert.equal(r.ok, true, r.summary);
+  const [out] = r.data as any[];
+  assert.equal(out.spend_before_reward_rate, 187.67);
+  assert.equal(out.partner_net_spend, 168.9); // 187.67 × 0.9 = 168.903
+  assert.equal(out.reward_rate, 0.9);
+  assert.match(r.summary, /reward_rate/);
+});
+
 test("Remerge retains separate countries and rejects conflicting mappings and invalid amounts", async () => {
   const base = {
     date: "2026-11-26",
     remerge_campaign_name: "A",
     country_code: "US",
     click_url_id: 1,
+    reward_rate: 0.9,
     partner_net_spend: 0.1,
   };
   const args = { client_id: 189, start_date: "2026-11-26", end_date: "2026-11-26" };
@@ -146,9 +169,14 @@ test("Remerge retains separate countries and rejects conflicting mappings and in
     { ...base, click_url_id: 2 },
     { ...base, partner_net_spend: "invalid" },
     { ...base, country_code: null },
+    { ...base, reward_rate: 1 },
   ]) {
     const { r } = await call("get_remerge_reports_geo", args, { [path]: () => [200, [base, other]] });
     assert.equal(r.ok, false);
+  }
+  for (const reward_rate of [undefined, null, 0, 1.5, "x"]) {
+    const { r } = await call("get_remerge_reports_geo", args, { [path]: () => [200, [{ ...base, reward_rate }]] });
+    assert.equal(r.ok, false, `reward_rate ${String(reward_rate)} must be rejected`);
   }
   const partial = await call("get_remerge_reports_geo", args, {
     [path]: () => [200, { data: [base], truncated: true }],
