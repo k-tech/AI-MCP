@@ -107,9 +107,30 @@ test("large results are truncated with a note", async () => {
 
 test("Remerge rows sum by day and campaign, with country for geo", async () => {
   const rows = [
-    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", reward_rate: 1, partner_net_spend: 92.25 },
-    { date: "2026-11-26", remerge_campaign_name: "A", country_code: "PK", reward_rate: 1, partner_net_spend: 92.09 },
-    { date: "2026-11-26", remerge_campaign_name: "B", country_code: "PK", reward_rate: 1, partner_net_spend: 0 },
+    {
+      date: "2026-11-26",
+      remerge_campaign_name: "A",
+      click_url_id: 1,
+      country_code: "PK",
+      reward_rate: 1,
+      partner_net_spend: 92.25,
+    },
+    {
+      date: "2026-11-26",
+      remerge_campaign_name: "A",
+      click_url_id: 1,
+      country_code: "PK",
+      reward_rate: 1,
+      partner_net_spend: 92.09,
+    },
+    {
+      date: "2026-11-26",
+      remerge_campaign_name: "B",
+      click_url_id: 2,
+      country_code: "PK",
+      reward_rate: 1,
+      partner_net_spend: 0,
+    },
   ];
   for (const [name, path] of [
     ["get_remerge_reports", "/ai/api/remerge_reports"],
@@ -120,7 +141,7 @@ test("Remerge rows sum by day and campaign, with country for geo", async () => {
       { client_id: 189, start_date: "2026-11-26", end_date: "2026-11-26" },
       { [`GET ${path}`]: () => [200, rows] },
     );
-    assert.match(r.summary, /2 行.*汇总 3 条上游行/);
+    assert.match(r.summary, /2 行.*上游 3 行/);
     assert.deepEqual(
       (r.data as any[]).map((x) => x.partner_net_spend),
       [184.34, 0],
@@ -148,6 +169,46 @@ test("Remerge net applies reward_rate to the summed spend (Binance 2026-11-29)",
   assert.equal(out.partner_net_spend, 168.9); // 187.67 × 0.9 = 168.903
   assert.equal(out.reward_rate, 0.9);
   assert.match(r.summary, /reward_rate/);
+});
+
+test("unmapped Remerge rows with the same campaign stay separate (DiDi 2026-11-29: Android + iOS)", async () => {
+  // Remerge UI split by app: Android 120.46, iOS 105.79. Admin returns no app field, only two unmapped rows.
+  const unmapped = (partner_net_spend: number) => ({
+    click_url_id: null,
+    campaign_id: null,
+    date: "2026-11-29",
+    remerge_campaign_name: "JP_Programmatic_PAX_acq_performance_conversion_Feedmob_national",
+    reward_rate: 1,
+    partner_net_spend,
+  });
+  const mapped = {
+    click_url_id: 23068,
+    campaign_id: 4845,
+    date: "2026-11-29",
+    remerge_campaign_name: "JP_Programmatic_PAX_acq_performance_conversion_Feedmob_national_23068",
+    reward_rate: 1,
+    partner_net_spend: 0,
+  };
+  const { r } = await call(
+    "get_remerge_reports",
+    { client_id: 216, start_date: "2026-11-29", end_date: "2026-11-29" },
+    {
+      "GET /ai/api/remerge_reports": () => [
+        200,
+        { status: 200, data: [unmapped(120.46), unmapped(105.79), mapped, mapped] },
+      ],
+    },
+  );
+  assert.equal(r.ok, true, r.summary);
+  assert.deepEqual(
+    (r.data as any[]).map((x) => [x.click_url_id, x.partner_net_spend]),
+    [
+      [null, 120.46],
+      [null, 105.79],
+      [23068, 0],
+    ],
+  );
+  assert.match(r.summary, /未映射的行逐行返回/);
 });
 
 test("Remerge retains separate countries and rejects conflicting mappings and invalid amounts", async () => {

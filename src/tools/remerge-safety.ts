@@ -1,5 +1,5 @@
-// Match FeedMob's existing spend calculation: sum by day and Remerge campaign,
-// adding country for geo reports. Admin currently returns amounts rounded to cents.
+// Match FeedMob's existing spend calculation: sum mapped rows by day and Remerge campaign,
+// adding country for geo reports; unmapped rows are returned one by one. Admin currently returns amounts rounded to cents.
 //
 // Admin's `partner_net_spend` for Remerge is the spend before FeedMob's reward rate:
 // direct net spend = summed spend × `reward_rate` (e.g. Binance 0.9, DiDi 1). The output's
@@ -59,7 +59,11 @@ export function aggregateRemerge(rows: unknown[], geo = false): Record<string, u
     const rate = parseRate(row.reward_rate);
     const country = geo ? String(row.country_code).toUpperCase() : undefined;
     const day = row.date.slice(0, 10);
-    const key = JSON.stringify([day, row.remerge_campaign_name, country]);
+    // Only rows mapped to a click URL are summed: the click URL is the spend unit. Admin returns no app field,
+    // so unmapped rows sharing a campaign name may be different apps (DiDi 11-29: Android 120.46 + iOS 105.79)
+    // and must stay separate.
+    const mapped = row.click_url_id !== null && row.click_url_id !== undefined;
+    const key = mapped ? JSON.stringify([day, row.remerge_campaign_name, country]) : `unmapped:${groups.size}`;
     const normalized = { ...row, date: day, ...(geo ? { country_code: country } : {}) };
     // reward_rate is part of the attributes: rows of one group must share it.
     const attributes = JSON.stringify(

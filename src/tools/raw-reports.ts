@@ -403,7 +403,7 @@ export const RAW_REPORT_TOOLS: ToolDef[] = SPECS.map((s) =>
       const sourceCount = rows.length;
       if (isRemerge) rows = aggregateRemerge(completeRows(data, "Remerge report"), s.name.endsWith("_geo"));
       const warning = isRemerge
-        ? `；按日期和 Remerge campaign${s.name.endsWith("_geo") ? "/国家" : ""}汇总 ${sourceCount} 条上游行；partner_net_spend 已按 reward_rate 换算为 FeedMob net（= spend_before_reward_rate × reward_rate），需与渠道报表核对`
+        ? `；上游 ${sourceCount} 行：已映射 click URL 的行按日期和 Remerge campaign${s.name.endsWith("_geo") ? "/国家" : ""}汇总；未映射的行逐行返回不合并（Admin 不返回 app，同名 campaign 可能是不同 app 的花费）；partner_net_spend 已按 reward_rate 换算为 FeedMob net（= spend_before_reward_rate × reward_rate），需与渠道报表核对`
         : "";
       const truncated = rows.length > MAX_ROWS;
       return {
