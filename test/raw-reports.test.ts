@@ -98,6 +98,45 @@ test("HTTP 200 with {error} is reported as an error, not as empty data", async (
   assert.match(r.summary, /FEEDMOB_DATA_GATEWAY_ENDPOINT/);
 });
 
+test("partner report amounts are labelled USD (Beeswax Chime / YouAppi 2026-12-01)", async () => {
+  const row = {
+    click_url_id: 1,
+    date: "2026-12-01",
+    beeswax_campaign_name: "Chime_CTV",
+    partner_net_spend: 274.28,
+    apac_fee: 0,
+  };
+  const { r } = await call(
+    "get_beeswax_reports",
+    { start_date: "2026-12-01", end_date: "2026-12-01" },
+    { "GET /ai/api/beeswax_reports": () => [200, [row]] },
+  );
+  assert.equal(r.ok, true, r.summary);
+  assert.match(r.summary, /1 行；金额为美元（USD）/);
+  assert.match(tool("get_beeswax_reports").description, /USD/);
+  const youappi = await call(
+    "get_youappi_reports",
+    { start_date: "2026-12-01", end_date: "2026-12-01" },
+    {
+      "GET /ai/api/youappi_reports": () => [
+        200,
+        [{ click_url_id: 2, date: "2026-12-01", youappi_campaign_name: "Chime", partner_net_spend: 12.5 }],
+      ],
+    },
+  );
+  assert.match(youappi.r.summary, /金额为美元（USD）/);
+  assert.match(tool("get_youappi_reports").description, /USD/);
+  // No amounts, or rows that carry their own currency: no USD claim.
+  const users = await call("get_user_infos", {}, { "GET /ai/api/user_infos": () => [200, [{ id: 1, name: "a" }]] });
+  assert.doesNotMatch(users.r.summary, /USD/);
+  const own = await call(
+    "get_beeswax_reports",
+    { start_date: "2026-12-01", end_date: "2026-12-01" },
+    { "GET /ai/api/beeswax_reports": () => [200, [{ ...row, currency: "EUR" }]] },
+  );
+  assert.doesNotMatch(own.r.summary, /USD/);
+});
+
 test("large results are truncated with a note", async () => {
   const rows = Array.from({ length: 450 }, (_, i) => ({ i }));
   const { r } = await call("get_user_infos", {}, { "GET /ai/api/user_infos": () => [200, rows] });

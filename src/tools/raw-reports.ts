@@ -5,13 +5,21 @@ import { defineTool, type ToolDef } from "./registry.js";
 import type { QueryValue } from "../http.js";
 import { date, assertRange } from "./schemas.js";
 import { aggregateRemerge } from "./remerge-safety.js";
-import { completeRows, hasPaginationSignal } from "./report-safety.js";
+import { completeRows, hasPaginationSignal, SYSTEM_CURRENCY } from "./report-safety.js";
 
 const MAX_ROWS = 300;
 /** Longest date range a raw report call may ask for; the upstream answer is held in memory in full. */
 const MAX_RANGE_DAYS = 92;
 const SPEND_HINT =
-  " Combine with get_click_url_histories (CPI, margin, paid action) to work out a click URL's spend for one day.";
+  " Combine with get_click_url_histories (CPI, margin, paid action) to work out a click URL's spend for one day. Amounts are US dollars (USD).";
+/** Fields that carry money (spend, CPI, cost, revenue, fees …); every FeedMob amount is USD. */
+const MONEY_FIELD = /spend|cpi|cpm|cost|revenue|amount|fee|price|payout/i;
+/** Say the rows are USD when they carry amounts and no currency of their own, so nobody calls the currency unknown. */
+function usdNote(rows: readonly unknown[]): string {
+  const keys = new Set(rows.flatMap((r) => (r && typeof r === "object" ? Object.keys(r) : [])));
+  if (keys.has("currency") || ![...keys].some((k) => MONEY_FIELD.test(k))) return "";
+  return `；金额为美元（${SYSTEM_CURRENCY}）`;
+}
 const ids = (what: string) => z.array(z.coerce.number().int().positive()).min(1).describe(what);
 const range = { start_date: date("开始日期"), end_date: date("结束日期") };
 const clientRange = {
@@ -407,7 +415,7 @@ export const RAW_REPORT_TOOLS: ToolDef[] = SPECS.map((s) =>
         : "";
       const truncated = rows.length > MAX_ROWS;
       return {
-        summary: `${s.title}：${rows.length} 行${truncated ? `（只返回前 ${MAX_ROWS} 行，请缩小日期或加筛选）` : ""}${warning}`,
+        summary: `${s.title}：${rows.length} 行${truncated ? `（只返回前 ${MAX_ROWS} 行，请缩小日期或加筛选）` : ""}${usdNote(rows)}${warning}`,
         data: truncated ? { total_rows: rows.length, rows: rows.slice(0, MAX_ROWS), truncated: true } : rows,
       };
     },
