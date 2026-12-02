@@ -100,14 +100,14 @@
           <label>来源名称<input id="supSource" required></label><label>日期列表头<input id="supDay" required></label>
           <label>报表日期格式<select id="supDateFormat"><option value="iso">YYYY-MM-DD</option><option value="mm/dd/yyyy hh:mm">MM/DD/YYYY HH:mm（不转换时区）</option></select></label>
           <label>币种列表头（无此列留空）<input id="supCurrency"></label><label>Net 金额列表头<input id="supNet" required></label>
-          <label>报表币种（无币种列且有独立依据时填写）<input id="supSourceCurrency" maxlength="3"></label><label>报表币种独立依据<input id="supSourceCurrencyBasis" placeholder="可核实的报表币种来源及适用范围"></label>
+          <label>报表币种（无币种列且不是美元时填写，默认 USD）<input id="supSourceCurrency" maxlength="3"></label><label>报表币种独立依据<input id="supSourceCurrencyBasis" placeholder="可核实的报表币种来源及适用范围"></label>
           <label class="wide"><input id="supNoCurrencyColumn" type="checkbox"> 我已核实原报表没有币种列（填写报表币种时必选）</label>
           <label>Gross 金额列表头（可选）<input id="supGross"></label><label>Click URL 列表头（可选）<input id="supId"></label>
           <label class="wide">来源映射依据（无 Click URL 列时必填）<input id="supBasis" placeholder="例如：经核实的 Creative ID 对照及生效日期"></label>
           <label class="wide">来源筛选条件 JSON（可选）：同列多值用 values，列之间同时满足。例：[{"column":"Campaign","value":"A"},{"column":"Tag","values":["T1","T2"]}]<input id="supFilters"></label>
           <label>选择 CSV 文件<input id="supFile" type="file" accept=".csv,text/csv"></label>
           <label>映射生效日<input id="supMapStart" type="date"></label><label>映射结束日<input id="supMapEnd" type="date"></label>
-          <label>账本币种（如 USD）<input id="supLedgerCurrency" maxlength="3"></label><label>账本币种依据<input id="supLedgerBasis"></label>
+          <label>账本币种（默认 USD，可不填）<input id="supLedgerCurrency" maxlength="3" placeholder="USD"></label><label>账本币种依据（可不填）<input id="supLedgerBasis"></label>
           <label>已核实 Margin %（gross = net ÷ (1 − margin)）<input id="supMargin" type="number" step="any" max="99.999999"></label>
           <label>规则币种<input id="supRuleCurrency" maxlength="3"></label><label>规则生效日<input id="supRuleStart" type="date"></label><label>规则结束日<input id="supRuleEnd" type="date"></label>
           <label class="wide">规则依据<input id="supRuleBasis" placeholder="可核实的规则来源及适用范围"></label>

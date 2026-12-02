@@ -199,10 +199,11 @@ test("web: Vizio-shaped preview route accepts explicit date format and no curren
   ).json();
   assert.equal(r.ok, true, r.summary);
   assert.equal(r.data.net, 11);
-  assert.equal(r.data.currency, null);
+  assert.equal(r.data.currency, "USD");
+  assert.equal(r.data.currency_source, "default_usd");
   assert.equal(r.data.existing.length, 1);
   assert.equal(r.data.suggested_create, null);
-  assert.match(r.summary, /币种 未知/);
+  assert.match(r.summary, /已按美元/);
 });
 
 test("web: source currency evidence passes through console route", async () => {
@@ -359,7 +360,8 @@ test("any standard MCP client can connect over Streamable HTTP with a personal t
     },
   });
   assert.notEqual(unknown.isError, true);
-  assert.match(unknown.content[0].text, /币种 未知/);
+  assert.match(unknown.content[0].text, /net 5 USD/);
+  assert.match(unknown.content[0].text, /已按美元/);
   const evidenced: any = await client.callTool({
     name: "preview_supplied_spend_report",
     arguments: {

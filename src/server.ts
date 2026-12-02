@@ -59,7 +59,7 @@ Entering a direct spend when the user did NOT give amounts — do not ask first,
    - Partner report (Samsung, YouAppi, Kayzen, Jampp, Remerge, Pubmatic, Beeswax, InMobi, Smadex, Liftoff): net = partner net spend for that click URL/day. Remerge tools already apply reward_rate (partner_net_spend = spend_before_reward_rate × reward_rate); do not multiply again.
    - vendor_managed with a margin: gross = net ÷ (1 − margin/100); "Calculated from net" means the same.
    - A source Tally has no tool for (Google Sheet, partner email, an API not listed): say so and name the job owner (pa_users); do not guess.
-3. If the user supplies report CSV, use preview_supplied_spend_report with explicitly identified columns. Review source, currency, rows and amounts. Target ledger currency is unverified: do not generate create arguments or write from these amounts.
+3. If the user supplies report CSV, use preview_supplied_spend_report with explicitly identified columns. Review source, rows and amounts. The ledger is USD; a CSV without a currency column is treated as USD. Rows in another currency (e.g. EUR) are still shown, each amount labelled with its currency and not converted; say so and do not enter them as USD. Do not generate create arguments or write from these amounts.
 4. Show raw rows → the calculation → the result before writing. Never invent numbers. Check get_direct_spends first so you do not create a duplicate.`;
 
 /** Tools available under this config: write tools only when ENABLE_WRITE=true. */

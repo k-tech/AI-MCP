@@ -78,11 +78,16 @@ test("independently sourced report currency permits only evidenced read-only pre
     { currency: "US", basis: "proof", no_currency_column: true },
   ])
     assert.equal((await invoke({ ...args, source_currency })).ok, false);
-  const unknown = (await invoke({ ...args, source_currency: undefined })).data as any;
-  assert.equal(unknown.currency, null);
-  assert.equal(unknown.gross, null);
-  assert.equal(unknown.calculation, null);
-  assert.match(unknown.warnings.join(" "), /不可比较/);
+  // No currency column and no stated currency: treated as USD, like the FeedMob ledger.
+  const defaulted = (await invoke({ ...args, source_currency: undefined })).data as any;
+  assert.equal(defaulted.currency, "USD");
+  assert.equal(defaulted.currency_source, "default_usd");
+  assert.equal(defaulted.gross, 100);
+  assert.match(defaulted.warnings.join(" "), /已按美元/);
+  // The ledger defaults to USD when not given.
+  const noLedger = (await invoke({ ...args, ledger: undefined })).data as any;
+  assert.equal(noLedger.gross, 100);
+  assert.equal(noLedger.ledger_currency, "USD");
   for (const variant of [
     { ledger: { ...args.ledger, currency: "EUR" } },
     { billing_rule: { ...args.billing_rule, currency: "EUR" } },
@@ -134,7 +139,7 @@ test("independently sourced report currency permits only evidenced read-only pre
   assert.match(other.warnings.join(" "), /不可比较/);
   assert.ok(api.seen.every((x) => x.method === "GET"));
 });
-test("synthetic Vizio-shaped CSV: explicit date format and unknown currency remain read-only", async () => {
+test("synthetic Vizio-shaped CSV: explicit date format, no currency column is treated as USD, read-only", async () => {
   const { fakeApi } = await import("./fake-api.js");
   const api = fakeApi({
     "GET /ai/api/direct_spends": () => [
@@ -181,15 +186,15 @@ test("synthetic Vizio-shaped CSV: explicit date format and unknown currency rema
   const d = r.data as any;
   assert.equal(d.matched_rows, 2);
   assert.equal(d.net, 30);
-  assert.equal(d.currency, null);
-  assert.equal(d.gross, null);
-  assert.equal(d.calculation, null);
+  assert.equal(d.currency, "USD");
+  assert.equal(d.gross, 37.5); // 30 ÷ (1 − 20%)
+  assert.match(d.calculation, /synthetic rule/);
   assert.equal(d.suggested_create, null);
   assert.equal(d.existing.length, 1);
-  assert.match(r.summary, /币种 未知/);
-  assert.match(d.warnings.join(" "), /不可比较/);
-  assert.doesNotMatch(d.warnings.join(" "), /与预览一致|与预览不一致/);
-  assert.equal(d.detail[0].currency, null);
+  assert.match(r.summary, /已按美元/);
+  assert.match(r.summary, /net 30 USD/);
+  assert.match(d.warnings.join(" "), /与预览不一致/); // existing gross 40 ≠ 37.5
+  assert.equal(d.detail[0].currency, "USD");
   for (const bad of [
     "02/29/2025 00:00",
     "11/31/2026 00:00",
@@ -213,18 +218,32 @@ test("synthetic Vizio-shaped CSV: explicit date format and unknown currency rema
   assert.equal((leap.data as any).net, 3);
   assert.ok(api.seen.every((x) => x.method === "GET"));
 });
-test("specified currency columns remain mandatory and consistent in selected rows", async () => {
-  for (const currencies of [
-    ["USD", ""],
+test("currency column: blank is USD; mixed or invalid currencies are still returned, per currency and not summed", async () => {
+  const rows = (a: string, b: string) => `day,url,ccy,net,gross\n2026-11-05,23203,${a},5,8\n2026-11-05,23203,${b},6,9`;
+  const blank = await run(rows("USD", ""));
+  assert.equal(blank.ok, true, blank.summary);
+  assert.equal((blank.data as any).currency, "USD");
+  assert.equal((blank.data as any).net, 11);
+  const mixed = await run(rows("USD", "EUR"));
+  assert.equal(mixed.ok, true, mixed.summary);
+  const m = mixed.data as any;
+  assert.equal(m.currency, null);
+  assert.equal(m.net, null);
+  assert.deepEqual(m.totals_by_currency, [
+    { currency: "USD", rows: 1, net: 5, gross: 8 },
+    { currency: "EUR", rows: 1, net: 6, gross: 9 },
+  ]);
+  assert.deepEqual(
+    m.detail.map((x: any) => x.currency),
     ["USD", "EUR"],
-    ["USD", "US"],
-  ]) {
-    const result = await run(
-      `day,url,ccy,net,gross\n2026-11-05,23203,${currencies[0]},5,8\n2026-11-05,23203,${currencies[1]},6,9`,
-    );
-    assert.equal(result.ok, false);
-    assert.match(result.summary, /币种/);
-  }
+  );
+  assert.match(mixed.summary, /net 5 USD \/ gross 8 USD；net 6 EUR \/ gross 9 EUR/);
+  assert.match(m.blockers.join(" "), /多种币种/);
+  assert.equal(m.suggested_create, null);
+  const invalid = await run(rows("USD", "US"));
+  assert.equal(invalid.ok, true, invalid.summary);
+  assert.equal((invalid.data as any).currency, null);
+  assert.match((invalid.data as any).blockers.join(" "), /币种无效/);
 });
 test("synthetic multi-tag mapping selects alternatives within campaign and preserves single values", async () => {
   const { fakeApi } = await import("./fake-api.js");
@@ -274,7 +293,7 @@ test("synthetic multi-tag mapping selects alternatives within campaign and prese
   }
   assert.ok(api.seen.every((x) => x.method === "GET"));
 });
-test("supplied CSV: sums only explicit date and URL, blocks create without ledger currency", async () => {
+test("supplied CSV: sums only explicit date and URL; non-USD amounts are returned labelled, never as USD", async () => {
   const r = await run(csv);
   const d = r.data as any;
   assert.equal(r.ok, true);
@@ -284,7 +303,13 @@ test("supplied CSV: sums only explicit date and URL, blocks create without ledge
   assert.equal(d.gross, 22);
   assert.equal(d.suggested_create, null);
   const eur = await run(csv.replaceAll("USD", "EUR"));
-  assert.equal((eur.data as any).suggested_create, null);
+  const e = eur.data as any;
+  assert.equal(eur.ok, true, eur.summary);
+  assert.equal(e.currency, "EUR");
+  assert.equal(e.net, 15);
+  assert.match(eur.summary, /net 15 EUR \/ gross 22 EUR/);
+  assert.match(e.blockers.join(" "), /报表币种为 EUR，FeedMob 账本为 USD；金额未换算/);
+  assert.equal(e.suggested_create, null);
 });
 test("supplied CSV: missing amounts, duplicate rows and currency ambiguity do not create a proposal", async () => {
   assert.equal(((await run("day,url,ccy,net,gross\n2026-11-05,23203,USD,5,")).data as any).suggested_create, null);
@@ -293,7 +318,9 @@ test("supplied CSV: missing amounts, duplicate rows and currency ambiguity do no
       .suggested_create,
     null,
   );
-  assert.equal((await run("day,url,ccy,net,gross\n2026-11-05,23203,USD,5,8\n2026-11-05,23203,EUR,5,8")).ok, false);
+  const mixed = await run("day,url,ccy,net,gross\n2026-11-05,23203,USD,5,8\n2026-11-05,23203,EUR,5,8");
+  assert.equal((mixed.data as any).net, null);
+  assert.equal((mixed.data as any).suggested_create, null);
   assert.equal((await run("day,url,ccy,net,gross\ninvalid,23203,USD,5,8")).ok, false);
 });
 test("supplied CSV contents are redacted from usage logs", async () => {
@@ -359,7 +386,8 @@ test("synthetic LG and Vizio source identifiers filter rows and check existing s
       assert.equal(d.net, 10);
       assert.equal(d.gross, null);
       assert.equal(d.suggested_create, null);
-      assert.match(d.warnings.join(" "), existingNet === null ? /未返回已有/ : /币种未确认/);
+      // The mapping has no effective dates, so existing spend is never judged equal.
+      assert.match(d.warnings.join(" "), existingNet === null ? /未返回已有/ : /不能判定一致/);
       assert.deepEqual(
         api.seen.map((x) => x.method),
         ["GET"],
@@ -425,9 +453,11 @@ test("synthetic channel previews require effective, sourced mapping, ledger and 
       .data as any;
     assert.equal(expired.gross, null);
     assert.match(expired.blockers.join(" "), /未覆盖/);
-    const unknown = (await invoke({ ...args, ledger: undefined })).data as any;
-    assert.equal(unknown.gross, null);
-    assert.match(unknown.warnings.join(" "), /不可比较/);
+    const defaultLedger = (await invoke({ ...args, ledger: undefined })).data as any;
+    assert.equal(defaultLedger.gross, 100);
+    const otherLedger = (await invoke({ ...args, ledger: { currency: "EUR", basis: "x" } })).data as any;
+    assert.equal(otherLedger.gross, null);
+    assert.match(otherLedger.warnings.join(" "), /不可比较/);
     assert.ok(api.seen.every((x) => x.method === "GET"));
   }
 });

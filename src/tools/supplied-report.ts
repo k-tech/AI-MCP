@@ -3,7 +3,7 @@ import { parse } from "csv-parse/sync";
 import { z } from "zod";
 import { defineTool } from "./registry.js";
 import { date, round2 } from "./schemas.js";
-import { validAmount, completeRows, validateRows } from "./report-safety.js";
+import { validAmount, completeRows, validateRows, SYSTEM_CURRENCY } from "./report-safety.js";
 
 function reportDay(value: string, format: "iso" | "mm/dd/yyyy hh:mm"): string | null {
   if (format === "iso") return z.string().date().safeParse(value).success ? value : null;
@@ -19,7 +19,7 @@ export const previewSuppliedSpendReport = defineTool({
   stage: 2,
   write: false,
   description:
-    "Preview caller-supplied CSV for one click URL and date. ISO dates are the default. If the report has no currency column, source_currency may provide a caller-verified currency and independent source evidence; never substitute ledger or billing currency. Assertions require independent verification. Never fetches files or URLs, writes, or generates write arguments. No rate or margin is guessed.",
+    "Preview caller-supplied CSV for one click URL and date. ISO dates are the default. The FeedMob ledger is USD. A report without a currency column is treated as USD unless source_currency states otherwise. Rows in another currency are still returned, with every amount labelled by its currency and not converted. Assertions require independent verification. Never fetches files or URLs, writes, or generates write arguments. No rate or margin is guessed.",
   schema: {
     click_url_id: z.coerce.number().int().positive(),
     spend_date: date("Spend 日期"),
@@ -43,7 +43,7 @@ export const previewSuppliedSpendReport = defineTool({
       .strict()
       .optional()
       .describe(
-        "Only when the report has no currency column: caller asserts this and supplies independently verifiable report currency evidence, not ledger or billing evidence. Cannot be combined with columns.currency.",
+        "Only when the report has no currency column and is NOT in USD: the caller states its currency and the evidence. Without it such a report is treated as USD. Cannot be combined with columns.currency.",
       ),
     date_format: z
       .enum(["iso", "mm/dd/yyyy hh:mm"])
@@ -72,7 +72,8 @@ export const previewSuppliedSpendReport = defineTool({
     ledger: z
       .object({ currency: z.string().regex(/^[A-Za-z]{3}$/), basis: z.string().trim().min(1) })
       .strict()
-      .optional(),
+      .optional()
+      .describe("Optional; the FeedMob ledger is USD by default"),
     billing_rule: z
       .object({
         type: z.literal("margin_on_gross"),
@@ -157,7 +158,7 @@ export const previewSuppliedSpendReport = defineTool({
     }
     if (!selected.length)
       return {
-        summary: `没有匹配日期和 Click URL 的行，未生成录入金额${!columns.currency && !source_currency ? "；报表币种未知，已有金额不可比较" : ""}`,
+        summary: "没有匹配日期和 Click URL 的行，未生成录入金额",
         data: {
           source_name,
           click_url_id,
@@ -169,28 +170,41 @@ export const previewSuppliedSpendReport = defineTool({
           suggested_create: null,
         },
       };
-    const currencies = columns.currency
-      ? new Set(selected.map((r) => r[index(columns.currency!)].toUpperCase()))
-      : null;
-    if (currencies && (currencies.size !== 1 || !/^[A-Z]{3}$/.test([...currencies][0])))
-      throw new Error("匹配行币种缺失、无效或不一致，停止预览");
-    const total = (column?: string) => {
+    const ledgerCurrency = (ledger?.currency ?? SYSTEM_CURRENCY).toUpperCase();
+    // Each row's currency: its currency cell (blank = USD), else the caller-stated report currency, else USD.
+    const INVALID = "未知";
+    const rowCurrency = selected.map((r) => {
+      if (!columns.currency) return source_currency?.currency.toUpperCase() ?? SYSTEM_CURRENCY;
+      const v = r[index(columns.currency)].trim().toUpperCase();
+      return v === "" ? SYSTEM_CURRENCY : /^[A-Z]{3}$/.test(v) ? v : INVALID;
+    });
+    const currencySet = [...new Set(rowCurrency)];
+    const currency = currencySet.length === 1 && currencySet[0] !== INVALID ? currencySet[0] : null;
+    const sum = (column: string | undefined, rows: string[][]) => {
       if (!column) return null;
-      const values = selected.map((r) => r[index(column)]);
+      const values = rows.map((r) => r[index(column)]);
       if (values.some((v) => v !== "" && (!validAmount(v) || Number(v) < 0)))
         throw new Error(`匹配行 ${column} 金额无效`);
       if (values.some((v) => v === "")) return null;
-      return round2(values.reduce((sum, v) => sum + Number(v), 0));
+      return round2(values.reduce((total, v) => total + Number(v), 0));
     };
-    const net = total(columns.net),
-      sourceGross = total(columns.gross);
-    const currency = currencies ? [...currencies][0] : (source_currency?.currency.toUpperCase() ?? null);
+    const totals_by_currency = currencySet.map((c) => {
+      const rows = selected.filter((_, i) => rowCurrency[i] === c);
+      return { currency: c, rows: rows.length, net: sum(columns.net, rows), gross: sum(columns.gross, rows) };
+    });
+    // Amounts in different currencies are never added together.
+    const net = currency ? sum(columns.net, selected) : null,
+      sourceGross = currency ? sum(columns.gross, selected) : null;
     let gross = sourceGross,
       calculation: string | null = null;
     const blockers: string[] = [];
-    if (!currency) blockers.push("报表币种未知，源金额不可与已有金额比较或用于计费规则计算");
-    if (!ledger || ledger.currency.toUpperCase() !== currency)
-      blockers.push("目标账本币种及依据缺失或与报表币种不一致");
+    if (currencySet.includes(INVALID)) blockers.push("部分匹配行的币种无效，需核实原报表");
+    if (currencySet.length > 1)
+      blockers.push(`匹配行包含多种币种（${currencySet.join("、")}），已按币种分别列出金额，未合计`);
+    if (currency && currency !== ledgerCurrency)
+      blockers.push(
+        `报表币种为 ${currency}，FeedMob 账本为 ${ledgerCurrency}；金额未换算，不能直接录入或与已有 Spend 比较`,
+      );
     if (!mapping && !columns.click_url_id) blockers.push("缺少 URL 映射");
     if (
       mapping &&
@@ -201,10 +215,10 @@ export const previewSuppliedSpendReport = defineTool({
         spend_date > mapping.effective_to)
     )
       blockers.push("来源映射有效期未覆盖目标日期");
-    if (existing?.some((r) => r.currency != null && String(r.currency).toUpperCase() !== currency))
-      blockers.push("已有记录币种与报表币种不一致或无效");
+    if (existing?.some((r) => r.currency != null && String(r.currency).toUpperCase() !== ledgerCurrency))
+      blockers.push("已有记录币种与账本币种不一致或无效");
     if (!check_existing) blockers.push("尚未检查已有 Spend");
-    if (net === null) blockers.push("Net 金额缺失");
+    if (currency && net === null) blockers.push("Net 金额缺失");
     if (billing_rule) {
       if (
         billing_rule.effective_from > billing_rule.effective_to ||
@@ -212,7 +226,7 @@ export const previewSuppliedSpendReport = defineTool({
         spend_date > billing_rule.effective_to
       )
         blockers.push("计费规则未覆盖目标日期");
-      if (billing_rule.currency.toUpperCase() !== currency) blockers.push("计费规则币种与报表币种不一致");
+      if (currency && billing_rule.currency.toUpperCase() !== currency) blockers.push("计费规则币种与报表币种不一致");
     }
 
     const duplicate_rows = selected.length - new Set(selected.map((r) => JSON.stringify(r))).size;
@@ -227,12 +241,14 @@ export const previewSuppliedSpendReport = defineTool({
     const warnings = [
       "来源由调用者提供，无法验证完整性、口径或重复；请核对原报表与写入环境。",
       ...(duplicate_rows ? [`存在 ${duplicate_rows} 行完全重复，请核实后重新预览。`] : []),
-      ...(net === null || gross === null ? ["net 或 gross 缺失；需提供覆盖目标日的计费规则和币种依据。"] : []),
+      ...(currency && (net === null || gross === null) ? ["net 或 gross 缺失；需提供覆盖目标日的计费规则。"] : []),
     ];
+    if (!columns.currency && !source_currency)
+      warnings.push("报表没有币种列，已按美元（USD）处理；如原报表不是美元，请提供币种列或报表币种。");
     if (mapping) warnings.push(`映射依据由调用者提供：${mapping.basis}；必须独立核实映射和生效日期。`);
     if (source_currency)
       warnings.push(
-        `报表无币种列及报表币种 ${currency} 由调用者声明，依据：${source_currency.basis}；必须独立核实来源和适用范围。`,
+        `报表无币种列，报表币种 ${source_currency.currency.toUpperCase()} 由调用者声明，依据：${source_currency.basis}；必须独立核实来源和适用范围。`,
       );
     if (calculation) warnings.push(calculation);
     if (blockers.length) warnings.push(`无法计算或比较录入预览：${blockers.join("；")}。`);
@@ -240,11 +256,10 @@ export const previewSuppliedSpendReport = defineTool({
     else if (existing.length) {
       if (
         !currency ||
-        !ledger ||
-        ledger.currency.toUpperCase() !== currency ||
-        existing.some((r) => r.currency != null && String(r.currency).toUpperCase() !== currency)
+        currency !== ledgerCurrency ||
+        existing.some((r) => r.currency != null && String(r.currency).toUpperCase() !== ledgerCurrency)
       )
-        warnings.push("报表、目标账本或已有记录币种未确认或不一致，已有金额不可比较，不要覆盖。");
+        warnings.push("报表币种与 FeedMob 账本（USD）不一致或不唯一，已有金额不可比较，不要覆盖。");
       else if (existing.length > 1) warnings.push("已有多条 Spend，需人工核查，不能判定一致或覆盖。");
       else if (blockers.length) warnings.push("来源映射、计费依据或金额待核实，已有金额不能判定一致，不要覆盖。");
       else {
@@ -260,16 +275,22 @@ export const previewSuppliedSpendReport = defineTool({
         );
       }
     } else warnings.push("目标日期和 URL 未返回已有 Spend；上游完整性仍需核实。");
-    warnings.push("只读预览；账本币种、映射及计费依据由调用者提供，必须独立核实；不生成写入参数。");
+    warnings.push("只读预览；FeedMob 账本为美元，映射及计费依据由调用者提供，必须独立核实；不生成写入参数。");
+    const money = (v: number | null, c: string) => (v === null ? "—" : `${v} ${c}`);
+    const amounts = totals_by_currency
+      .map((t) => `net ${money(t.net, t.currency)} / gross ${money(currency ? gross : t.gross, t.currency)}`)
+      .join("；");
     const suggested_create = null;
     return {
-      summary: `匹配 ${selected.length} 行；币种 ${currency ?? "未知"}；${warnings.join(" ")}`,
+      summary: `匹配 ${selected.length} 行；${amounts}；${warnings.join(" ")}`,
       data: {
         source_name,
         click_url_id,
         spend_date,
         currency,
-        currency_source: columns.currency ? "report_column" : source_currency ? "caller_evidence" : "unknown",
+        currency_source: columns.currency ? "report_column" : source_currency ? "caller_evidence" : "default_usd",
+        ledger_currency: ledgerCurrency,
+        totals_by_currency,
         source_currency_basis: source_currency?.basis ?? null,
         matched_rows: selected.length,
         total_rows: rows.length,
@@ -283,10 +304,10 @@ export const previewSuppliedSpendReport = defineTool({
         existing,
         mapping_basis: mapping?.basis ?? null,
         warnings,
-        detail: selected.map((r) => ({
+        detail: selected.map((r, i) => ({
           date: r[index(columns.date)],
           click_url_id,
-          currency: columns.currency ? r[index(columns.currency)] : null,
+          currency: rowCurrency[i],
           net: columns.net ? r[index(columns.net)] : null,
           gross: columns.gross ? r[index(columns.gross)] : null,
         })),
