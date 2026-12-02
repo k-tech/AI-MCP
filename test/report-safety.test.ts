@@ -28,8 +28,17 @@ test("invalid date, id and null amount are counted and stop aggregation", () => 
     /"invalid_date":2,"invalid_id":2,"invalid_amount":1/,
   );
 });
-test("currency is not assumed, mixed currencies fail, and missing currency is visible", () => {
+test("FeedMob rows without a currency field are USD; only explicit other or malformed currencies are flagged", () => {
+  for (const rows of [[], [{}, { currency: null }, { currency: "" }], [{ currency: "usd" }, {}]]) {
+    const info = currencyInfo(rows);
+    assert.equal(info.currency, "USD");
+    assert.equal(info.warning, null);
+    assert.equal(info.unknown_currency_rows, 0);
+  }
+  assert.equal(currencyInfo([{ currency: "EUR" }]).currency, "EUR");
   assert.throws(() => currencyInfo([{ currency: "USD" }, { currency: "EUR" }]), /多种币种/);
-  assert.equal(currencyInfo([{ currency: "USD" }, {}]).currency, null);
-  assert.equal(currencyInfo([{ currency: "usd" }]).currency, "USD");
+  assert.throws(() => currencyInfo([{}, { currency: "EUR" }]), /多种币种/);
+  const bad = currencyInfo([{}, { currency: 5 }]);
+  assert.equal(bad.currency, null);
+  assert.match(bad.warning ?? "", /币种字段无效/);
 });

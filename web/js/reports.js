@@ -118,8 +118,7 @@ export async function loadReportHealth() {
       .forEach((b) =>
         b.addEventListener("click", () => openReport(b.dataset.open, $("ovStart").value, $("ovEnd").value)),
       );
-    $("ovMeta").textContent =
-      `${r.summary} · 日期覆盖不代表数据完整；币种及分页需核实 · ${(r.ms / 1000).toFixed(1)} 秒`;
+    $("ovMeta").textContent = `${r.summary} · 日期覆盖不代表数据完整；分页需核实 · ${(r.ms / 1000).toFixed(1)} 秒`;
   } catch (e) {
     $("ovMeta").textContent = e.message;
     toast("统计失败");

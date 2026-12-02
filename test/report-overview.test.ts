@@ -95,14 +95,17 @@ test("compare: a report with no data says so", async () => {
   assert.match(r.summary, /没有任何数据/);
 });
 
-test("client reconciliation exposes unknown currency and rejects malformed or mixed data", async () => {
+test("client reconciliation treats rows without currency as USD and rejects malformed or mixed data", async () => {
   const normal = await invokeTool(
     compareClientReport,
     { report_name: "Chime Agency Spend", start_date: "2026-11-01", end_date: "2026-11-03" },
     ctx(),
   );
   assert.equal((normal.data as any).reconciliation_verified, false);
-  assert.ok((normal.data as any).currency_info.unknown_currency_rows > 0);
+  assert.equal((normal.data as any).currency_info.currency, "USD");
+  assert.equal((normal.data as any).currency_info.unknown_currency_rows, 0);
+  assert.equal((normal.data as any).currency_info.warning, null);
+  assert.doesNotMatch(normal.summary, /币种/);
   const api = fakeApi({
     "GET /ai/api/client_report_spends": () => [
       200,
@@ -161,7 +164,8 @@ test("explicit URL scope includes previously unseen URLs without asserting repor
   assert.equal(d.totals.direct_gross, 18);
   assert.equal(d.totals.outside_report_scope_gross, 8);
   assert.equal(d.ignored_out_of_scope_rows, 1);
-  assert.ok(d.currency_info.warning);
+  assert.equal(d.currency_info.currency, "USD");
+  assert.equal(d.currency_info.warning, null);
   assert.ok(d.completeness_warning);
   assert.match(r.summary, /不代表全部客户或渠道/);
 });

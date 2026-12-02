@@ -52,18 +52,25 @@ export function validateRows(rows: readonly unknown[], source: string, dayField:
   if (Object.values(counts).some(Boolean))
     throw new Error(`${source} 异常行计数 ${JSON.stringify(counts)}；停止统计，请检查原始数据`);
 }
+/** All amounts in the FeedMob system (Admin direct spend, client and partner reports) are US dollars. */
+export const SYSTEM_CURRENCY = "USD";
+/**
+ * Currency of FeedMob system rows. Admin does not send a `currency` field because everything is USD,
+ * so a missing field means USD. Only an explicit, different or malformed currency is reported.
+ */
 export function currencyInfo(rows: readonly unknown[]) {
   const currencies = new Set<string>();
-  let unknown = 0;
+  let invalid = 0;
   for (const r of rows) {
     const c = asRecord(r)?.currency;
-    if (typeof c === "string" && /^[A-Za-z]{3}$/.test(c.trim())) currencies.add(c.trim().toUpperCase());
-    else unknown++;
+    if (c === undefined || c === null || (typeof c === "string" && !c.trim())) currencies.add(SYSTEM_CURRENCY);
+    else if (typeof c === "string" && /^[A-Za-z]{3}$/.test(c.trim())) currencies.add(c.trim().toUpperCase());
+    else invalid++;
   }
   if (currencies.size > 1) throw new Error(`发现多种币种 ${[...currencies].join(", ")}，停止聚合；不进行自动换算`);
   return {
-    currency: currencies.size === 1 && unknown === 0 ? [...currencies][0] : null,
-    unknown_currency_rows: unknown,
-    warning: unknown ? "部分或全部行币种未知；金额比较仅供参考，不能确认对账通过。" : null,
+    currency: invalid ? null : ([...currencies][0] ?? SYSTEM_CURRENCY),
+    unknown_currency_rows: invalid,
+    warning: invalid ? `${invalid} 行的币种字段无效；金额比较仅供参考，请核实原始数据。` : null,
   };
 }
